@@ -11,8 +11,25 @@ const UTF16_SURROGATE_OFFSET: I64 = 0x10000
 const UNICODE_REPLACEMENT_CHAR: I64 = 0xFFFD
 // Cap JSON exponent magnitude to avoid I64 overflow and unnecessary scaling work (IEEE 754 F64 max exp is ~308)
 const JSON_MAX_EXPONENT_ABS: I64 = 10000
+// Wire protocol constants
+const WIRE_BIN_VERSION: U8 = 1
+const DEFAULT_FETCH_TIMEOUT_MS: I64 = 30000
+const DEFAULT_AUDIO_SAMPLE_RATE: F64 = 44100.0
+const PCM_INT16_MAX: I64 = 32767
+const PCM_INT16_MIN: I64 = -32768
+const PCM_INT16_MOD: I64 = 65536
 
 // --- String & Byte Conversion Helpers ---
+
+fun CloneBytes(data: List[U8]) -> List[U8] {
+	var out: List[U8] = []
+	var i = 0
+	for i < data.Len() {
+		out.Push(data[i])
+		i += 1
+	}
+	out
+}
 
 pub fun StringToBytes(s: String) -> List[U8] {
 	var out: List[U8] = []
@@ -126,30 +143,39 @@ fun AppendHex4(sb: StringBuilder, v: I64) {
 
 fun AppendJsonString(sb: StringBuilder, s: String) {
 	sb.AppendByte(b'"')
+	var runStart = 0
 	var i = 0
-	for i < s.Len() {
+	let n = s.Len()
+	for i < n {
 		let b = s.ByteAt(i)
-		if b == b'"' {
-			sb.Append("\\\"")
-		} else if b == b'\\' {
-			sb.Append("\\\\")
-		} else if b == b'\n' {
-			sb.Append("\\n")
-		} else if b == b'\r' {
-			sb.Append("\\r")
-		} else if b == b'\t' {
-			sb.Append("\\t")
-		} else if b == 8 {
-			sb.Append("\\b")
-		} else if b == 12 {
-			sb.Append("\\f")
-		} else if b < 32 {
-			sb.Append("\\u")
-			AppendHex4(sb, b as I64)
-		} else {
-			sb.AppendByte(b)
+		if b == b'"' || b == b'\\' || b < 32 {
+			if i > runStart {
+				sb.Append(s.Slice(runStart, i))
+			}
+			if b == b'"' {
+				sb.Append("\\\"")
+			} else if b == b'\\' {
+				sb.Append("\\\\")
+			} else if b == b'\n' {
+				sb.Append("\\n")
+			} else if b == b'\r' {
+				sb.Append("\\r")
+			} else if b == b'\t' {
+				sb.Append("\\t")
+			} else if b == 8 {
+				sb.Append("\\b")
+			} else if b == 12 {
+				sb.Append("\\f")
+			} else {
+				sb.Append("\\u")
+				AppendHex4(sb, b as I64)
+			}
+			runStart = i + 1
 		}
 		i += 1
+	}
+	if runStart < n {
+		sb.Append(s.Slice(runStart, n))
 	}
 	sb.AppendByte(b'"')
 }
@@ -168,6 +194,39 @@ fun AppendJsonBool(sb: StringBuilder, v: Bool) {
 	} else {
 		sb.Append("false")
 	}
+}
+
+fun AppendJsonOp(sb: StringBuilder, op: String) {
+	sb.Append("{\"op\":")
+	AppendJsonString(sb, op)
+}
+
+fun AppendJsonKeyStr(sb: StringBuilder, key: String, val: String) {
+	sb.Append(",\"")
+	sb.Append(key)
+	sb.Append("\":")
+	AppendJsonString(sb, val)
+}
+
+fun AppendJsonKeyI64(sb: StringBuilder, key: String, val: I64) {
+	sb.Append(",\"")
+	sb.Append(key)
+	sb.Append("\":")
+	sb.AppendI64(val)
+}
+
+fun AppendJsonKeyF64(sb: StringBuilder, key: String, val: F64) {
+	sb.Append(",\"")
+	sb.Append(key)
+	sb.Append("\":")
+	AppendJsonF64(sb, val)
+}
+
+fun AppendJsonKeyBool(sb: StringBuilder, key: String, val: Bool) {
+	sb.Append(",\"")
+	sb.Append(key)
+	sb.Append("\":")
+	AppendJsonBool(sb, val)
 }
 
 // --- Lightweight JSON Parser for Wire Responses & Requests ---
@@ -570,6 +629,14 @@ def BinWriter {
 		self.buf.Push(v)
 	}
 
+	fun WriteMagic(var self, m0: U8, m1: U8, m2: U8, m3: U8, ver: U8) {
+		self.buf.Push(m0)
+		self.buf.Push(m1)
+		self.buf.Push(m2)
+		self.buf.Push(m3)
+		self.buf.Push(ver)
+	}
+
 	fun WriteU32Le(var self, v: I64) {
 		self.buf.Push((v & 0xFF) as U8)
 		self.buf.Push((v >> 8 & 0xFF) as U8)
@@ -628,6 +695,16 @@ def BinReader {
 		let b = self.data[self.pos]
 		self.pos += 1
 		.Ok(b)
+	}
+
+	fun ExpectMagic(var self, m0: U8, m1: U8, m2: U8, m3: U8, ver: U8, errMsg: String) -> Unit ! String {
+		if self.pos + 5 > self.data.Len() {
+			return .Err("web-api: unexpected EOF reading binary header")
+		}
+		let ok = self.data[self.pos] == m0 && self.data[self.pos + 1] == m1 && self.data[self.pos + 2] == m2 && self.data[self.pos + 3] == m3 && self.data[self.pos + 4] == ver
+		self.pos += 5
+		if !ok { return .Err(errMsg) }
+		.Ok(.())
 	}
 
 	fun ReadU32Le(var self) -> I64 ! String {

@@ -49,100 +49,82 @@ pub enum DomCommand {
 fun WriteDomCommandJson(sb: StringBuilder, cmd: DomCommand) {
 	match cmd {
 		.CreateElement(id, tag) => {
-			sb.Append("{\"op\":\"createElement\",\"id\":")
-			sb.AppendI64(id)
-			sb.Append(",\"tag\":")
-			AppendJsonString(sb, tag)
-			sb.Append("}")
+			AppendJsonOp(sb, "createElement")
+			AppendJsonKeyI64(sb, "id", id)
+			AppendJsonKeyStr(sb, "tag", tag)
+			sb.AppendByte(b'}')
 		}
 		.CreateText(id, text) => {
-			sb.Append("{\"op\":\"createText\",\"id\":")
-			sb.AppendI64(id)
-			sb.Append(",\"text\":")
-			AppendJsonString(sb, text)
-			sb.Append("}")
+			AppendJsonOp(sb, "createText")
+			AppendJsonKeyI64(sb, "id", id)
+			AppendJsonKeyStr(sb, "text", text)
+			sb.AppendByte(b'}')
 		}
 		.SetAttr(id, name, value) => {
-			sb.Append("{\"op\":\"setAttr\",\"id\":")
-			sb.AppendI64(id)
-			sb.Append(",\"name\":")
-			AppendJsonString(sb, name)
-			sb.Append(",\"value\":")
-			AppendJsonString(sb, value)
-			sb.Append("}")
+			AppendJsonOp(sb, "setAttr")
+			AppendJsonKeyI64(sb, "id", id)
+			AppendJsonKeyStr(sb, "name", name)
+			AppendJsonKeyStr(sb, "value", value)
+			sb.AppendByte(b'}')
 		}
 		.RemoveAttr(id, name) => {
-			sb.Append("{\"op\":\"removeAttr\",\"id\":")
-			sb.AppendI64(id)
-			sb.Append(",\"name\":")
-			AppendJsonString(sb, name)
-			sb.Append("}")
+			AppendJsonOp(sb, "removeAttr")
+			AppendJsonKeyI64(sb, "id", id)
+			AppendJsonKeyStr(sb, "name", name)
+			sb.AppendByte(b'}')
 		}
 		.SetStyle(id, prop, value) => {
-			sb.Append("{\"op\":\"setStyle\",\"id\":")
-			sb.AppendI64(id)
-			sb.Append(",\"prop\":")
-			AppendJsonString(sb, prop)
-			sb.Append(",\"value\":")
-			AppendJsonString(sb, value)
-			sb.Append("}")
+			AppendJsonOp(sb, "setStyle")
+			AppendJsonKeyI64(sb, "id", id)
+			AppendJsonKeyStr(sb, "prop", prop)
+			AppendJsonKeyStr(sb, "value", value)
+			sb.AppendByte(b'}')
 		}
 		.SetText(id, text) => {
-			sb.Append("{\"op\":\"setText\",\"id\":")
-			sb.AppendI64(id)
-			sb.Append(",\"text\":")
-			AppendJsonString(sb, text)
-			sb.Append("}")
+			AppendJsonOp(sb, "setText")
+			AppendJsonKeyI64(sb, "id", id)
+			AppendJsonKeyStr(sb, "text", text)
+			sb.AppendByte(b'}')
 		}
 		.AppendChild(parentId, childId) => {
-			sb.Append("{\"op\":\"appendChild\",\"parent\":")
-			sb.AppendI64(parentId)
-			sb.Append(",\"child\":")
-			sb.AppendI64(childId)
-			sb.Append("}")
+			AppendJsonOp(sb, "appendChild")
+			AppendJsonKeyI64(sb, "parent", parentId)
+			AppendJsonKeyI64(sb, "child", childId)
+			sb.AppendByte(b'}')
 		}
 		.RemoveChild(parentId, childId) => {
-			sb.Append("{\"op\":\"removeChild\",\"parent\":")
-			sb.AppendI64(parentId)
-			sb.Append(",\"child\":")
-			sb.AppendI64(childId)
-			sb.Append("}")
+			AppendJsonOp(sb, "removeChild")
+			AppendJsonKeyI64(sb, "parent", parentId)
+			AppendJsonKeyI64(sb, "child", childId)
+			sb.AppendByte(b'}')
 		}
 		.ReplaceChild(parentId, oldChildId, newChildId) => {
-			sb.Append("{\"op\":\"replaceChild\",\"parent\":")
-			sb.AppendI64(parentId)
-			sb.Append(",\"oldChild\":")
-			sb.AppendI64(oldChildId)
-			sb.Append(",\"newChild\":")
-			sb.AppendI64(newChildId)
-			sb.Append("}")
+			AppendJsonOp(sb, "replaceChild")
+			AppendJsonKeyI64(sb, "parent", parentId)
+			AppendJsonKeyI64(sb, "oldChild", oldChildId)
+			AppendJsonKeyI64(sb, "newChild", newChildId)
+			sb.AppendByte(b'}')
 		}
 		.AddEventListener(id, event, listenerId) => {
-			sb.Append("{\"op\":\"addEventListener\",\"id\":")
-			sb.AppendI64(id)
-			sb.Append(",\"event\":")
-			AppendJsonString(sb, event)
-			sb.Append(",\"listenerId\":")
-			sb.AppendI64(listenerId)
-			sb.Append("}")
+			AppendJsonOp(sb, "addEventListener")
+			AppendJsonKeyI64(sb, "id", id)
+			AppendJsonKeyStr(sb, "event", event)
+			AppendJsonKeyI64(sb, "listenerId", listenerId)
+			sb.AppendByte(b'}')
 		}
 		.RemoveEventListener(id, event, listenerId) => {
-			sb.Append("{\"op\":\"removeEventListener\",\"id\":")
-			sb.AppendI64(id)
-			sb.Append(",\"event\":")
-			AppendJsonString(sb, event)
-			sb.Append(",\"listenerId\":")
-			sb.AppendI64(listenerId)
-			sb.Append("}")
+			AppendJsonOp(sb, "removeEventListener")
+			AppendJsonKeyI64(sb, "id", id)
+			AppendJsonKeyStr(sb, "event", event)
+			AppendJsonKeyI64(sb, "listenerId", listenerId)
+			sb.AppendByte(b'}')
 		}
 		.SetProperty(id, prop, value) => {
-			sb.Append("{\"op\":\"setProperty\",\"id\":")
-			sb.AppendI64(id)
-			sb.Append(",\"prop\":")
-			AppendJsonString(sb, prop)
-			sb.Append(",\"value\":")
-			AppendJsonString(sb, value)
-			sb.Append("}")
+			AppendJsonOp(sb, "setProperty")
+			AppendJsonKeyI64(sb, "id", id)
+			AppendJsonKeyStr(sb, "prop", prop)
+			AppendJsonKeyStr(sb, "value", value)
+			sb.AppendByte(b'}')
 		}
 	}
 }
@@ -290,8 +272,8 @@ def DomDocument {
 	/// Drains and returns all queued commands, resetting the queue to empty.
 
 	pub fun TakeCommands(var self) -> List[DomCommand] {
-		let out = self.Commands()
-		self.commands.Clear()
+		let out = self.commands
+		self.commands = []
 		out
 	}
 
@@ -406,9 +388,77 @@ fun EscapeMockHtml(s: String) -> String {
 	sb.Build()
 }
 
+/// Reusable callback registry mapping DOM `listenerId` handles to event handlers without per-event closure allocation.
+pub struct DomEventRegistry {
+	handlers: Map[I64, (DomEventRecord) -> Unit]
+}
+
+def DomEventRegistry {
+	/// Creates an empty `DomEventRegistry`.
+	pub fun New() -> DomEventRegistry {
+		DomEventRegistry{ handlers: Map.New() }
+	}
+
+	/// Registers or replaces the callback associated with `listenerId`.
+	pub fun Register(var self, listenerId: I64, handler: (DomEventRecord) -> Unit) {
+		self.handlers.Set(listenerId, handler)
+	}
+
+	/// Removes the callback for `listenerId`.
+	pub fun Unregister(var self, listenerId: I64) {
+		_ = self.handlers.Delete(listenerId)
+	}
+
+	/// Returns `true` if a callback is registered for `listenerId`.
+	pub fun Has(self, listenerId: I64) -> Bool {
+		self.handlers.Has(listenerId)
+	}
+
+	/// Returns the number of registered callbacks.
+	pub fun Len(self) -> I64 {
+		self.handlers.Len()
+	}
+
+	/// Clears all registered callbacks.
+	pub fun Clear(var self) {
+		self.handlers = Map.New()
+	}
+
+	/// Dispatches a single `DomEventRecord` to its registered callback, returning `true` if handled.
+	pub fun Dispatch(self, rec: DomEventRecord) -> Bool {
+		match self.handlers.Get(rec.listenerId) {
+			.Some(cb) => {
+				cb(rec)
+				true
+			}
+			.None => false
+		}
+	}
+}
+
+fun HasClassToken(classAttr: String, target: String) -> Bool {
+	if target.Len() == 0 || classAttr.Len() < target.Len() { return false }
+	let n = classAttr.Len()
+	var i = 0
+	for i < n {
+		for i < n && (classAttr.ByteAt(i) == b' ' || classAttr.ByteAt(i) == b'\t' || classAttr.ByteAt(i) == b'\n') {
+			i += 1
+		}
+		let start = i
+		for i < n && classAttr.ByteAt(i) != b' ' && classAttr.ByteAt(i) != b'\t' && classAttr.ByteAt(i) != b'\n' {
+			i += 1
+		}
+		if i - start == target.Len() && classAttr.Slice(start, i) == target {
+			return true
+		}
+	}
+	false
+}
+
 /// Deterministic in-memory DOM host that executes `DomCommand` batches for headless tests.
 pub struct MockDomHost {
 	nodes: Map[I64, ^MockDomNode]
+	idCache: Map[String, I64]
 	pub eventLog: List[DomEventRecord]
 }
 
@@ -429,7 +479,9 @@ def MockDomHost {
 			children: []
 		}
 		nodes.Set(0, root)
-		MockDomHost{ nodes: nodes; eventLog: [] }
+		var idCache: Map[String, I64] = Map.New()
+		idCache.Set("root", 0)
+		MockDomHost{ nodes: nodes; idCache: idCache; eventLog: [] }
 	}
 
 	/// Applies a single `DomCommand` to the in-memory DOM tree.
@@ -472,6 +524,19 @@ def MockDomHost {
 				match self.nodes.Get(id) {
 					.None => .Err("web-api: SetAttr on unknown element")
 					.Some(node) => {
+						if name == "id" {
+							match FindEntry(node.attrs, "id") {
+								.Some(oldId) => {
+									if self.idCache.Get(oldId) == .Some(id) {
+										_ = self.idCache.Delete(oldId)
+									}
+								}
+								.None => {}
+							}
+							if value.Len() > 0 {
+								self.idCache.Set(value, id)
+							}
+						}
 						UpsertEntry(var node.attrs, name, value)
 						.Ok(.())
 					}
@@ -481,6 +546,16 @@ def MockDomHost {
 				match self.nodes.Get(id) {
 					.None => .Err("web-api: RemoveAttr on unknown element")
 					.Some(node) => {
+						if name == "id" {
+							match FindEntry(node.attrs, "id") {
+								.Some(oldId) => {
+									if self.idCache.Get(oldId) == .Some(id) {
+										_ = self.idCache.Delete(oldId)
+									}
+								}
+								.None => {}
+							}
+						}
 						node.attrs = RemoveEntry(node.attrs, name)
 						.Ok(.())
 					}
@@ -764,6 +839,104 @@ def MockDomHost {
 			}
 		}
 		fired
+	}
+
+	/// Dispatches `event` on `el` with bubbling and invokes matching handlers in `registry`.
+	pub fun DispatchToRegistry(var self, el: ElementId, event: String, payload: String, registry: DomEventRegistry) -> I64 {
+		let fired = self.DispatchEvent(el, event, payload)
+		var invoked = 0
+		var i = 0
+		for i < fired.Len() {
+			if registry.Dispatch(fired[i]) {
+				invoked += 1
+			}
+			i += 1
+		}
+		invoked
+	}
+
+	fun IsConnectedToRoot(self, id: I64) -> Bool {
+		var curr = id
+		for curr >= 0 {
+			if curr == 0 { return true }
+			match self.nodes.Get(curr) {
+				.None => return false
+				.Some(node) => {
+					curr = node.parentId
+				}
+			}
+		}
+		false
+	}
+
+	/// Looks up an attached element by its `id` attribute using the O(1) internal cache.
+	pub fun GetElementById(self, idAttr: String) -> ?ElementId {
+		match self.idCache.Get(idAttr) {
+			.Some(nodeId) => {
+				if self.IsConnectedToRoot(nodeId) { return .Some(ElementId{ id: nodeId }) }
+				.None
+			}
+			.None => .None
+		}
+	}
+
+	fun MatchesSimpleSelector(node: MockDomNode, selector: String) -> Bool {
+		if node.isText || selector.Len() == 0 { return false }
+		let first = selector.ByteAt(0)
+		if first == b'#' {
+			let targetId = selector.Slice(1, selector.Len())
+			return FindEntry(node.attrs, "id") == .Some(targetId)
+		}
+		if first == b'.' {
+			let targetCls = selector.Slice(1, selector.Len())
+			return match FindEntry(node.attrs, "class") {
+				.Some(cls) => HasClassToken(cls, targetCls)
+				.None => false
+			}
+		}
+		node.tag == selector
+	}
+
+	fun QuerySubtree(self, nodeId: I64, selector: String, firstOnly: Bool, var out: List[ElementId]) {
+		if firstOnly && out.Len() > 0 { return }
+		match self.nodes.Get(nodeId) {
+			.None => {}
+			.Some(node) => {
+				if MockDomHost.MatchesSimpleSelector(*node, selector) {
+					out.Push(ElementId{ id: nodeId })
+					if firstOnly { return }
+				}
+				var i = 0
+				for i < node.children.Len() {
+					self.QuerySubtree(node.children[i], selector, firstOnly, var out)
+					if firstOnly && out.Len() > 0 { return }
+					i += 1
+				}
+			}
+		}
+	}
+
+	/// Finds the first attached element matching `#id`, `.class`, or `tag` selector (cached O(1) for `#id`).
+	pub fun QuerySelector(self, selector: String) -> ?ElementId {
+		if selector.Len() == 0 { return .None }
+		if selector.ByteAt(0) == b'#' {
+			return self.GetElementById(selector.Slice(1, selector.Len()))
+		}
+		var out: List[ElementId] = []
+		self.QuerySubtree(0, selector, true, var out)
+		if out.Len() > 0 {
+			.Some(out[0])
+		} else {
+			.None
+		}
+	}
+
+	/// Finds all attached elements matching `#id`, `.class`, or `tag` selector in document order.
+	pub fun QuerySelectorAll(self, selector: String) -> List[ElementId] {
+		var out: List[ElementId] = []
+		if selector.Len() == 0 { return out }
+		self.QuerySubtree(0, selector, false, var out)
+		out
 	}
 
 	/// Recursively collects text content under `el`.

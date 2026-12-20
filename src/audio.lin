@@ -79,81 +79,65 @@ pub enum AudioCommand {
 fun WriteAudioCommandJson(sb: StringBuilder, cmd: AudioCommand) {
 	match cmd {
 		.CreateOscillator(nodeId, wave, frequency) => {
-			sb.Append("{\"op\":\"createOscillator\",\"id\":")
-			sb.AppendI64(nodeId)
-			sb.Append(",\"type\":")
-			AppendJsonString(sb, wave.ToString())
-			sb.Append(",\"frequency\":")
-			AppendJsonF64(sb, frequency)
-			sb.Append("}")
+			AppendJsonOp(sb, "createOscillator")
+			AppendJsonKeyI64(sb, "id", nodeId)
+			AppendJsonKeyStr(sb, "type", wave.ToString())
+			AppendJsonKeyF64(sb, "frequency", frequency)
+			sb.AppendByte(b'}')
 		}
 		.CreateGain(nodeId, gain) => {
-			sb.Append("{\"op\":\"createGain\",\"id\":")
-			sb.AppendI64(nodeId)
-			sb.Append(",\"gain\":")
-			AppendJsonF64(sb, gain)
-			sb.Append("}")
+			AppendJsonOp(sb, "createGain")
+			AppendJsonKeyI64(sb, "id", nodeId)
+			AppendJsonKeyF64(sb, "gain", gain)
+			sb.AppendByte(b'}')
 		}
 		.CreateBiquadFilter(nodeId, filterType, frequency, q, gain) => {
-			sb.Append("{\"op\":\"createBiquadFilter\",\"id\":")
-			sb.AppendI64(nodeId)
-			sb.Append(",\"type\":")
-			AppendJsonString(sb, filterType.ToString())
-			sb.Append(",\"frequency\":")
-			AppendJsonF64(sb, frequency)
-			sb.Append(",\"q\":")
-			AppendJsonF64(sb, q)
-			sb.Append(",\"gain\":")
-			AppendJsonF64(sb, gain)
-			sb.Append("}")
+			AppendJsonOp(sb, "createBiquadFilter")
+			AppendJsonKeyI64(sb, "id", nodeId)
+			AppendJsonKeyStr(sb, "type", filterType.ToString())
+			AppendJsonKeyF64(sb, "frequency", frequency)
+			AppendJsonKeyF64(sb, "q", q)
+			AppendJsonKeyF64(sb, "gain", gain)
+			sb.AppendByte(b'}')
 		}
 		.Connect(fromId, toId) => {
-			sb.Append("{\"op\":\"connect\",\"from\":")
-			sb.AppendI64(fromId)
-			sb.Append(",\"to\":")
-			sb.AppendI64(toId)
-			sb.Append("}")
+			AppendJsonOp(sb, "connect")
+			AppendJsonKeyI64(sb, "from", fromId)
+			AppendJsonKeyI64(sb, "to", toId)
+			sb.AppendByte(b'}')
 		}
 		.Disconnect(fromId, toId) => {
-			sb.Append("{\"op\":\"disconnect\",\"from\":")
-			sb.AppendI64(fromId)
-			sb.Append(",\"to\":")
-			sb.AppendI64(toId)
-			sb.Append("}")
+			AppendJsonOp(sb, "disconnect")
+			AppendJsonKeyI64(sb, "from", fromId)
+			AppendJsonKeyI64(sb, "to", toId)
+			sb.AppendByte(b'}')
 		}
 		.SetParam(nodeId, param, value, atTime) => {
-			sb.Append("{\"op\":\"setParam\",\"id\":")
-			sb.AppendI64(nodeId)
-			sb.Append(",\"param\":")
-			AppendJsonString(sb, param)
-			sb.Append(",\"value\":")
-			AppendJsonF64(sb, value)
-			sb.Append(",\"atTime\":")
-			AppendJsonF64(sb, atTime)
-			sb.Append("}")
+			AppendJsonOp(sb, "setParam")
+			AppendJsonKeyI64(sb, "id", nodeId)
+			AppendJsonKeyStr(sb, "param", param)
+			AppendJsonKeyF64(sb, "value", value)
+			AppendJsonKeyF64(sb, "atTime", atTime)
+			sb.AppendByte(b'}')
 		}
 		.Start(nodeId, whenSec) => {
-			sb.Append("{\"op\":\"start\",\"id\":")
-			sb.AppendI64(nodeId)
-			sb.Append(",\"when\":")
-			AppendJsonF64(sb, whenSec)
-			sb.Append("}")
+			AppendJsonOp(sb, "start")
+			AppendJsonKeyI64(sb, "id", nodeId)
+			AppendJsonKeyF64(sb, "when", whenSec)
+			sb.AppendByte(b'}')
 		}
 		.Stop(nodeId, whenSec) => {
-			sb.Append("{\"op\":\"stop\",\"id\":")
-			sb.AppendI64(nodeId)
-			sb.Append(",\"when\":")
-			AppendJsonF64(sb, whenSec)
-			sb.Append("}")
+			AppendJsonOp(sb, "stop")
+			AppendJsonKeyI64(sb, "id", nodeId)
+			AppendJsonKeyF64(sb, "when", whenSec)
+			sb.AppendByte(b'}')
 		}
 		.Resume => sb.Append("{\"op\":\"resume\"}")
 		.Suspend => sb.Append("{\"op\":\"suspend\"}")
 	}
 }
 
-/// Encodes a list of `AudioCommand` items into a compact JSON array.
-pub fun EncodeAudioCommandsJson(cmds: List[AudioCommand]) -> String {
-	let sb = StringBuilder.New()
+fun AppendAudioCommandsJson(sb: StringBuilder, cmds: List[AudioCommand]) {
 	sb.AppendByte(b'[')
 	var i = 0
 	for i < cmds.Len() {
@@ -164,6 +148,12 @@ pub fun EncodeAudioCommandsJson(cmds: List[AudioCommand]) -> String {
 		i += 1
 	}
 	sb.AppendByte(b']')
+}
+
+/// Encodes a list of `AudioCommand` items into a compact JSON array.
+pub fun EncodeAudioCommandsJson(cmds: List[AudioCommand]) -> String {
+	let sb = StringBuilder.New()
+	AppendAudioCommandsJson(sb, cmds)
 	sb.Build()
 }
 
@@ -286,8 +276,8 @@ def AudioGraph {
 		sb.Append("{\"sampleRate\":")
 		sb.AppendI64(self.sampleRate)
 		sb.Append(",\"commands\":")
-		sb.Append(EncodeAudioCommandsJson(self.commands))
-		sb.Append("}")
+		AppendAudioCommandsJson(sb, self.commands)
+		sb.AppendByte(b'}')
 		sb.Build()
 	}
 
@@ -326,7 +316,7 @@ def PcmBuffer {
 
 	pub fun GenerateWave(wave: OscillatorType, freqHz: F64, sampleRate: I64, numSamples: I64, amplitude: F64) -> PcmBuffer {
 		var samples: List[F64] = []
-		let sr = if sampleRate > 0 { sampleRate as F64 } else { 44100.0 }
+		let sr = if sampleRate > 0 { sampleRate as F64 } else { DEFAULT_AUDIO_SAMPLE_RATE }
 		var i = 0
 		for i < numSamples {
 			let t = i as F64 / sr
@@ -420,12 +410,12 @@ def PcmBuffer {
 		var i = 0
 		for i < self.samples.Len() {
 			let clamped = math.Clamp(self.samples[i], -1.0, 1.0)
-			var q = (clamped * 32767.0) as I64
-			if q > 32767 {
-				q = 32767
+			var q = (clamped * PCM_INT16_MAX as F64) as I64
+			if q > PCM_INT16_MAX {
+				q = PCM_INT16_MAX
 			}
-			if q < -32768 {
-				q = -32768
+			if q < PCM_INT16_MIN {
+				q = PCM_INT16_MIN
 			}
 			let u = q & 0xFFFF
 			out.Push((u & 0xFF) as U8)
@@ -447,10 +437,10 @@ def PcmBuffer {
 			let lo = bytes[i] as I64
 			let hi = bytes[i + 1] as I64
 			var raw = lo | hi << 8
-			if raw >= 32768 {
-				raw -= 65536
+			if raw >= PCM_INT16_MAX + 1 {
+				raw -= PCM_INT16_MOD
 			}
-			samples.Push(raw as F64 / 32767.0)
+			samples.Push(raw as F64 / PCM_INT16_MAX as F64)
 			i += 2
 		}
 		.Ok(PcmBuffer{ sampleRate: sampleRate; channels: channels; samples: samples })

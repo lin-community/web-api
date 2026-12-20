@@ -74,6 +74,124 @@ pub struct HttpHeader {
 	pub value: String
 }
 
+fun FindHttpHeader(headers: List[HttpHeader], name: String) -> ?String {
+	let target = AsciiLower(name)
+	var i = 0
+	for i < headers.Len() {
+		if AsciiLower(headers[i].name) == target { return .Some(headers[i].value) }
+		i += 1
+	}
+	.None
+}
+
+fun AppendHttpHeadersJson(sb: StringBuilder, headers: List[HttpHeader]) {
+	sb.AppendByte(b'[')
+	var i = 0
+	for i < headers.Len() {
+		if i > 0 {
+			sb.AppendByte(b',')
+		}
+		sb.Append("{\"name\":")
+		AppendJsonString(sb, headers[i].name)
+		sb.Append(",\"value\":")
+		AppendJsonString(sb, headers[i].value)
+		sb.AppendByte(b'}')
+		i += 1
+	}
+	sb.AppendByte(b']')
+}
+
+fun DecodeHttpHeadersJson(root: WireJson) -> List[HttpHeader] {
+	var headers: List[HttpHeader] = []
+	match WireObjGet(root, "headers") {
+		.Some(hv) => {
+			match *hv {
+				.Arr(items) => {
+					var i = 0
+					for i < items.Len() {
+						let item = *items[i]
+						let hn = match WireObjGet(item, "name") {
+							.Some(v) => match WireAsString(*v) {
+								.Some(s) => s
+								.None => ""
+							}
+							.None => ""
+						}
+						let val = match WireObjGet(item, "value") {
+							.Some(v) => match WireAsString(*v) {
+								.Some(s) => s
+								.None => ""
+							}
+							.None => ""
+						}
+						if hn.Len() > 0 {
+							headers.Push(HttpHeader{ name: hn; value: val })
+						}
+						i += 1
+					}
+				}
+				_ => {}
+			}
+		}
+		.None => {}
+	}
+	headers
+}
+
+fun DecodeWireBodyBytes(root: WireJson) -> List[U8] ! String {
+	match WireObjGet(root, "bodyBase64") {
+		.Some(bv) => {
+			match WireAsString(*bv) {
+				.Some(b64) => Base64DecodeBytes(b64)
+				.None => .Ok([])
+			}
+		}
+		.None => {
+			match WireObjGet(root, "body") {
+				.Some(bv2) => {
+					match WireAsString(*bv2) {
+						.Some(txt) => .Ok(StringToBytes(txt))
+						.None => .Ok([])
+					}
+				}
+				.None => .Ok([])
+			}
+		}
+	}
+}
+
+fun WriteHttpHeadersBinary(var w: BinWriter, headers: List[HttpHeader]) {
+	w.WriteU32Le(headers.Len())
+	var i = 0
+	for i < headers.Len() {
+		w.WriteString(headers[i].name)
+		w.WriteString(headers[i].value)
+		i += 1
+	}
+}
+
+fun ReadHttpHeadersBinary(var r: BinReader) -> List[HttpHeader] ! String {
+	let hCount = match r.ReadU32Le() {
+		.Ok(v) => v
+		.Err(e) => return .Err(e)
+	}
+	var headers: List[HttpHeader] = []
+	var i = 0
+	for i < hCount {
+		let hn = match r.ReadString() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		let hv = match r.ReadString() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		headers.Push(HttpHeader{ name: hn; value: hv })
+		i += 1
+	}
+	.Ok(headers)
+}
+
 /// Serializable HTTP request passed across the JS `fetch()` host bridge.
 pub struct FetchRequest {
 	pub url: String
@@ -93,7 +211,7 @@ def FetchRequest {
 			headers: []
 			body: []
 			credentials: .SameOrigin
-			timeoutMs: 30000
+			timeoutMs: DEFAULT_FETCH_TIMEOUT_MS
 		}
 	}
 
@@ -171,15 +289,7 @@ def FetchRequest {
 	/// Looks up a header value by case-insensitive name.
 
 	pub fun Header(self, name: String) -> ?String {
-		let target = AsciiLower(name)
-		var i = 0
-		for i < self.headers.Len() {
-			if AsciiLower(self.headers[i].name) == target {
-				return .Some(self.headers[i].value)
-			}
-			i += 1
-		}
-		.None
+		FindHttpHeader(self.headers, name)
 	}
 
 	/// Serializes this request into JSON for the JS `fetch()` bridge.
@@ -188,28 +298,13 @@ def FetchRequest {
 		let sb = StringBuilder.New()
 		sb.Append("{\"url\":")
 		AppendJsonString(sb, self.url)
-		sb.Append(",\"method\":")
-		AppendJsonString(sb, self.method.ToString())
-		sb.Append(",\"headers\":[")
-		var i = 0
-		for i < self.headers.Len() {
-			if i > 0 {
-				sb.AppendByte(b',')
-			}
-			sb.Append("{\"name\":")
-			AppendJsonString(sb, self.headers[i].name)
-			sb.Append(",\"value\":")
-			AppendJsonString(sb, self.headers[i].value)
-			sb.Append("}")
-			i += 1
-		}
-		sb.Append("],\"bodyBase64\":")
-		AppendJsonString(sb, Base64EncodeBytes(self.body))
-		sb.Append(",\"credentials\":")
-		AppendJsonString(sb, self.credentials.ToString())
-		sb.Append(",\"timeoutMs\":")
-		sb.AppendI64(self.timeoutMs)
-		sb.Append("}")
+		AppendJsonKeyStr(sb, "method", self.method.ToString())
+		sb.Append(",\"headers\":")
+		AppendHttpHeadersJson(sb, self.headers)
+		AppendJsonKeyStr(sb, "bodyBase64", Base64EncodeBytes(self.body))
+		AppendJsonKeyStr(sb, "credentials", self.credentials.ToString())
+		AppendJsonKeyI64(sb, "timeoutMs", self.timeoutMs)
+		sb.AppendByte(b'}')
 		sb.Build()
 	}
 
@@ -243,65 +338,10 @@ def FetchRequest {
 			}
 			.None => {}
 		}
-		var headers: List[HttpHeader] = []
-		match WireObjGet(root, "headers") {
-			.Some(hv) => {
-				match *hv {
-					.Arr(items) => {
-						var i = 0
-						for i < items.Len() {
-							let item = *items[i]
-							let hn = match WireObjGet(item, "name") {
-								.Some(v) => match WireAsString(*v) {
-									.Some(s) => s
-									.None => ""
-								}
-								.None => ""
-							}
-							let val = match WireObjGet(item, "value") {
-								.Some(v) => match WireAsString(*v) {
-									.Some(s) => s
-									.None => ""
-								}
-								.None => ""
-							}
-							if hn.Len() > 0 {
-								headers.Push(HttpHeader{ name: hn; value: val })
-							}
-							i += 1
-						}
-					}
-					_ => {}
-				}
-			}
-			.None => {}
-		}
-		var body: List[U8] = []
-		match WireObjGet(root, "bodyBase64") {
-			.Some(bv) => {
-				match WireAsString(*bv) {
-					.Some(b64) => {
-						body = match Base64DecodeBytes(b64) {
-							.Ok(bs) => bs
-							.Err(e) => return .Err(e)
-						}
-					}
-					.None => {}
-				}
-			}
-			.None => {
-				match WireObjGet(root, "body") {
-					.Some(bv2) => {
-						match WireAsString(*bv2) {
-							.Some(txt) => {
-								body = StringToBytes(txt)
-							}
-							.None => {}
-						}
-					}
-					.None => {}
-				}
-			}
+		let headers = DecodeHttpHeadersJson(root)
+		let body = match DecodeWireBodyBytes(root) {
+			.Ok(bs) => bs
+			.Err(e) => return .Err(e)
 		}
 		var creds = CredentialsMode.SameOrigin
 		match WireObjGet(root, "credentials") {
@@ -318,7 +358,7 @@ def FetchRequest {
 			}
 			.None => {}
 		}
-		var timeoutMs: I64 = 30000
+		var timeoutMs: I64 = DEFAULT_FETCH_TIMEOUT_MS
 		match WireObjGet(root, "timeoutMs") {
 			.Some(tv) => {
 				match WireAsI64(*tv) {
@@ -344,22 +384,12 @@ def FetchRequest {
 
 	pub fun EncodeBinary(self) -> List[U8] {
 		var w = BinWriter.New()
-		w.WriteU8(b'L')
-		w.WriteU8(b'F')
-		w.WriteU8(b'R')
-		w.WriteU8(b'Q')
-		w.WriteU8(1)
+		w.WriteMagic(b'L', b'F', b'R', b'Q', WIRE_BIN_VERSION)
 		w.WriteString(self.method.ToString())
 		w.WriteString(self.url)
 		w.WriteString(self.credentials.ToString())
 		w.WriteI64Le(self.timeoutMs)
-		w.WriteU32Le(self.headers.Len())
-		var i = 0
-		for i < self.headers.Len() {
-			w.WriteString(self.headers[i].name)
-			w.WriteString(self.headers[i].value)
-			i += 1
-		}
+		WriteHttpHeadersBinary(var w, self.headers)
 		w.WriteBytes(self.body)
 		w.buf
 	}
@@ -368,28 +398,9 @@ def FetchRequest {
 
 	pub fun DecodeBinary(data: List[U8]) -> FetchRequest ! String {
 		var r = BinReader.New(data)
-		let m0 = match r.ReadU8() {
-			.Ok(v) => v
+		match r.ExpectMagic(b'L', b'F', b'R', b'Q', WIRE_BIN_VERSION, "web-api: invalid FetchRequest binary header") {
+			.Ok(_) => {}
 			.Err(e) => return .Err(e)
-		}
-		let m1 = match r.ReadU8() {
-			.Ok(v) => v
-			.Err(e) => return .Err(e)
-		}
-		let m2 = match r.ReadU8() {
-			.Ok(v) => v
-			.Err(e) => return .Err(e)
-		}
-		let m3 = match r.ReadU8() {
-			.Ok(v) => v
-			.Err(e) => return .Err(e)
-		}
-		let ver = match r.ReadU8() {
-			.Ok(v) => v
-			.Err(e) => return .Err(e)
-		}
-		if m0 != b'L' || m1 != b'F' || m2 != b'R' || m3 != b'Q' || ver != 1 {
-			return .Err("web-api: invalid FetchRequest binary header")
 		}
 		let methodStr = match r.ReadString() {
 			.Ok(v) => v
@@ -415,23 +426,9 @@ def FetchRequest {
 			.Ok(v) => v
 			.Err(e) => return .Err(e)
 		}
-		let hCount = match r.ReadU32Le() {
-			.Ok(v) => v
+		let headers = match ReadHttpHeadersBinary(var r) {
+			.Ok(hs) => hs
 			.Err(e) => return .Err(e)
-		}
-		var headers: List[HttpHeader] = []
-		var i = 0
-		for i < hCount {
-			let hn = match r.ReadString() {
-				.Ok(v) => v
-				.Err(e) => return .Err(e)
-			}
-			let hv = match r.ReadString() {
-				.Ok(v) => v
-				.Err(e) => return .Err(e)
-			}
-			headers.Push(HttpHeader{ name: hn; value: hv })
-			i += 1
 		}
 		let body = match r.ReadBytes() {
 			.Ok(v) => v
@@ -478,27 +475,13 @@ def FetchResponse {
 	/// Returns a copy of the raw response body bytes.
 
 	pub fun Bytes(self) -> List[U8] {
-		var out: List[U8] = []
-		var i = 0
-		for i < self.body.Len() {
-			out.Push(self.body[i])
-			i += 1
-		}
-		out
+		CloneBytes(self.body)
 	}
 
 	/// Looks up a response header value using case-insensitive header name matching.
 
 	pub fun Header(self, name: String) -> ?String {
-		let target = AsciiLower(name)
-		var i = 0
-		for i < self.headers.Len() {
-			if AsciiLower(self.headers[i].name) == target {
-				return .Some(self.headers[i].value)
-			}
-			i += 1
-		}
-		.None
+		FindHttpHeader(self.headers, name)
 	}
 
 	/// Encodes this `FetchResponse` as a JSON wire payload.
@@ -507,26 +490,12 @@ def FetchResponse {
 		let sb = StringBuilder.New()
 		sb.Append("{\"status\":")
 		sb.AppendI64(self.status)
-		sb.Append(",\"statusText\":")
-		AppendJsonString(sb, self.statusText)
-		sb.Append(",\"ok\":")
-		AppendJsonBool(sb, self.ok)
-		sb.Append(",\"headers\":[")
-		var i = 0
-		for i < self.headers.Len() {
-			if i > 0 {
-				sb.AppendByte(b',')
-			}
-			sb.Append("{\"name\":")
-			AppendJsonString(sb, self.headers[i].name)
-			sb.Append(",\"value\":")
-			AppendJsonString(sb, self.headers[i].value)
-			sb.Append("}")
-			i += 1
-		}
-		sb.Append("],\"bodyBase64\":")
-		AppendJsonString(sb, Base64EncodeBytes(self.body))
-		sb.Append("}")
+		AppendJsonKeyStr(sb, "statusText", self.statusText)
+		AppendJsonKeyBool(sb, "ok", self.ok)
+		sb.Append(",\"headers\":")
+		AppendHttpHeadersJson(sb, self.headers)
+		AppendJsonKeyStr(sb, "bodyBase64", Base64EncodeBytes(self.body))
+		sb.AppendByte(b'}')
 		sb.Build()
 	}
 
@@ -569,65 +538,10 @@ def FetchResponse {
 			}
 			.None => {}
 		}
-		var headers: List[HttpHeader] = []
-		match WireObjGet(root, "headers") {
-			.Some(hv) => {
-				match *hv {
-					.Arr(items) => {
-						var i = 0
-						for i < items.Len() {
-							let item = *items[i]
-							let hn = match WireObjGet(item, "name") {
-								.Some(v) => match WireAsString(*v) {
-									.Some(s) => s
-									.None => ""
-								}
-								.None => ""
-							}
-							let val = match WireObjGet(item, "value") {
-								.Some(v) => match WireAsString(*v) {
-									.Some(s) => s
-									.None => ""
-								}
-								.None => ""
-							}
-							if hn.Len() > 0 {
-								headers.Push(HttpHeader{ name: hn; value: val })
-							}
-							i += 1
-						}
-					}
-					_ => {}
-				}
-			}
-			.None => {}
-		}
-		var body: List[U8] = []
-		match WireObjGet(root, "bodyBase64") {
-			.Some(bv) => {
-				match WireAsString(*bv) {
-					.Some(b64) => {
-						body = match Base64DecodeBytes(b64) {
-							.Ok(bs) => bs
-							.Err(e) => return .Err(e)
-						}
-					}
-					.None => {}
-				}
-			}
-			.None => {
-				match WireObjGet(root, "body") {
-					.Some(bv2) => {
-						match WireAsString(*bv2) {
-							.Some(txt) => {
-								body = StringToBytes(txt)
-							}
-							.None => {}
-						}
-					}
-					.None => {}
-				}
-			}
+		let headers = DecodeHttpHeadersJson(root)
+		let body = match DecodeWireBodyBytes(root) {
+			.Ok(bs) => bs
+			.Err(e) => return .Err(e)
 		}
 		.Ok(FetchResponse{
 			status: status
@@ -642,21 +556,11 @@ def FetchResponse {
 
 	pub fun EncodeBinary(self) -> List[U8] {
 		var w = BinWriter.New()
-		w.WriteU8(b'L')
-		w.WriteU8(b'F')
-		w.WriteU8(b'R')
-		w.WriteU8(b'S')
-		w.WriteU8(1)
+		w.WriteMagic(b'L', b'F', b'R', b'S', WIRE_BIN_VERSION)
 		w.WriteI64Le(self.status)
 		w.WriteString(self.statusText)
 		w.WriteU8(if self.ok { 1 } else { 0 })
-		w.WriteU32Le(self.headers.Len())
-		var i = 0
-		for i < self.headers.Len() {
-			w.WriteString(self.headers[i].name)
-			w.WriteString(self.headers[i].value)
-			i += 1
-		}
+		WriteHttpHeadersBinary(var w, self.headers)
 		w.WriteBytes(self.body)
 		w.buf
 	}
@@ -665,28 +569,9 @@ def FetchResponse {
 
 	pub fun DecodeBinary(data: List[U8]) -> FetchResponse ! String {
 		var r = BinReader.New(data)
-		let m0 = match r.ReadU8() {
-			.Ok(v) => v
+		match r.ExpectMagic(b'L', b'F', b'R', b'S', WIRE_BIN_VERSION, "web-api: invalid FetchResponse binary header") {
+			.Ok(_) => {}
 			.Err(e) => return .Err(e)
-		}
-		let m1 = match r.ReadU8() {
-			.Ok(v) => v
-			.Err(e) => return .Err(e)
-		}
-		let m2 = match r.ReadU8() {
-			.Ok(v) => v
-			.Err(e) => return .Err(e)
-		}
-		let m3 = match r.ReadU8() {
-			.Ok(v) => v
-			.Err(e) => return .Err(e)
-		}
-		let ver = match r.ReadU8() {
-			.Ok(v) => v
-			.Err(e) => return .Err(e)
-		}
-		if m0 != b'L' || m1 != b'F' || m2 != b'R' || m3 != b'S' || ver != 1 {
-			return .Err("web-api: invalid FetchResponse binary header")
 		}
 		let status = match r.ReadI64Le() {
 			.Ok(v) => v
@@ -700,23 +585,9 @@ def FetchResponse {
 			.Ok(v) => v
 			.Err(e) => return .Err(e)
 		}
-		let hCount = match r.ReadU32Le() {
-			.Ok(v) => v
+		let headers = match ReadHttpHeadersBinary(var r) {
+			.Ok(hs) => hs
 			.Err(e) => return .Err(e)
-		}
-		var headers: List[HttpHeader] = []
-		var i = 0
-		for i < hCount {
-			let hn = match r.ReadString() {
-				.Ok(v) => v
-				.Err(e) => return .Err(e)
-			}
-			let hv = match r.ReadString() {
-				.Ok(v) => v
-				.Err(e) => return .Err(e)
-			}
-			headers.Push(HttpHeader{ name: hn; value: hv })
-			i += 1
 		}
 		let body = match r.ReadBytes() {
 			.Ok(v) => v

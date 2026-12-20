@@ -28,133 +28,109 @@ pub enum CanvasCommand {
 fun WriteCanvasCommandJson(sb: StringBuilder, cmd: CanvasCommand) {
 	match cmd {
 		.ClearRect(x, y, w, h) => {
-			sb.Append("{\"op\":\"clearRect\",\"x\":")
-			AppendJsonF64(sb, x)
-			sb.Append(",\"y\":")
-			AppendJsonF64(sb, y)
-			sb.Append(",\"w\":")
-			AppendJsonF64(sb, w)
-			sb.Append(",\"h\":")
-			AppendJsonF64(sb, h)
-			sb.Append("}")
+			AppendJsonOp(sb, "clearRect")
+			AppendJsonKeyF64(sb, "x", x)
+			AppendJsonKeyF64(sb, "y", y)
+			AppendJsonKeyF64(sb, "w", w)
+			AppendJsonKeyF64(sb, "h", h)
+			sb.AppendByte(b'}')
 		}
 		.FillRect(x, y, w, h) => {
-			sb.Append("{\"op\":\"fillRect\",\"x\":")
-			AppendJsonF64(sb, x)
-			sb.Append(",\"y\":")
-			AppendJsonF64(sb, y)
-			sb.Append(",\"w\":")
-			AppendJsonF64(sb, w)
-			sb.Append(",\"h\":")
-			AppendJsonF64(sb, h)
-			sb.Append("}")
+			AppendJsonOp(sb, "fillRect")
+			AppendJsonKeyF64(sb, "x", x)
+			AppendJsonKeyF64(sb, "y", y)
+			AppendJsonKeyF64(sb, "w", w)
+			AppendJsonKeyF64(sb, "h", h)
+			sb.AppendByte(b'}')
 		}
 		.StrokeRect(x, y, w, h) => {
-			sb.Append("{\"op\":\"strokeRect\",\"x\":")
-			AppendJsonF64(sb, x)
-			sb.Append(",\"y\":")
-			AppendJsonF64(sb, y)
-			sb.Append(",\"w\":")
-			AppendJsonF64(sb, w)
-			sb.Append(",\"h\":")
-			AppendJsonF64(sb, h)
-			sb.Append("}")
+			AppendJsonOp(sb, "strokeRect")
+			AppendJsonKeyF64(sb, "x", x)
+			AppendJsonKeyF64(sb, "y", y)
+			AppendJsonKeyF64(sb, "w", w)
+			AppendJsonKeyF64(sb, "h", h)
+			sb.AppendByte(b'}')
 		}
 		.BeginPath => sb.Append("{\"op\":\"beginPath\"}")
 		.ClosePath => sb.Append("{\"op\":\"closePath\"}")
 		.MoveTo(x, y) => {
-			sb.Append("{\"op\":\"moveTo\",\"x\":")
-			AppendJsonF64(sb, x)
-			sb.Append(",\"y\":")
-			AppendJsonF64(sb, y)
-			sb.Append("}")
+			AppendJsonOp(sb, "moveTo")
+			AppendJsonKeyF64(sb, "x", x)
+			AppendJsonKeyF64(sb, "y", y)
+			sb.AppendByte(b'}')
 		}
 		.LineTo(x, y) => {
-			sb.Append("{\"op\":\"lineTo\",\"x\":")
-			AppendJsonF64(sb, x)
-			sb.Append(",\"y\":")
-			AppendJsonF64(sb, y)
-			sb.Append("}")
+			AppendJsonOp(sb, "lineTo")
+			AppendJsonKeyF64(sb, "x", x)
+			AppendJsonKeyF64(sb, "y", y)
+			sb.AppendByte(b'}')
 		}
 		.Arc(x, y, radius, startAngle, endAngle, ccw) => {
-			sb.Append("{\"op\":\"arc\",\"x\":")
-			AppendJsonF64(sb, x)
-			sb.Append(",\"y\":")
-			AppendJsonF64(sb, y)
-			sb.Append(",\"r\":")
-			AppendJsonF64(sb, radius)
-			sb.Append(",\"start\":")
-			AppendJsonF64(sb, startAngle)
-			sb.Append(",\"end\":")
-			AppendJsonF64(sb, endAngle)
-			sb.Append(",\"ccw\":")
-			AppendJsonBool(sb, ccw)
-			sb.Append("}")
+			AppendJsonOp(sb, "arc")
+			AppendJsonKeyF64(sb, "x", x)
+			AppendJsonKeyF64(sb, "y", y)
+			AppendJsonKeyF64(sb, "r", radius)
+			AppendJsonKeyF64(sb, "start", startAngle)
+			AppendJsonKeyF64(sb, "end", endAngle)
+			AppendJsonKeyBool(sb, "ccw", ccw)
+			sb.AppendByte(b'}')
 		}
 		.Fill => sb.Append("{\"op\":\"fill\"}")
 		.Stroke => sb.Append("{\"op\":\"stroke\"}")
 		.FillText(text, x, y) => {
-			sb.Append("{\"op\":\"fillText\",\"text\":")
-			AppendJsonString(sb, text)
-			sb.Append(",\"x\":")
-			AppendJsonF64(sb, x)
-			sb.Append(",\"y\":")
-			AppendJsonF64(sb, y)
-			sb.Append("}")
+			AppendJsonOp(sb, "fillText")
+			AppendJsonKeyStr(sb, "text", text)
+			AppendJsonKeyF64(sb, "x", x)
+			AppendJsonKeyF64(sb, "y", y)
+			sb.AppendByte(b'}')
 		}
 		.SetFillStyle(style) => {
-			sb.Append("{\"op\":\"fillStyle\",\"value\":")
-			AppendJsonString(sb, style)
-			sb.Append("}")
+			AppendJsonOp(sb, "fillStyle")
+			AppendJsonKeyStr(sb, "value", style)
+			sb.AppendByte(b'}')
 		}
 		.SetStrokeStyle(style) => {
-			sb.Append("{\"op\":\"strokeStyle\",\"value\":")
-			AppendJsonString(sb, style)
-			sb.Append("}")
+			AppendJsonOp(sb, "strokeStyle")
+			AppendJsonKeyStr(sb, "value", style)
+			sb.AppendByte(b'}')
 		}
 		.SetLineWidth(width) => {
-			sb.Append("{\"op\":\"lineWidth\",\"value\":")
-			AppendJsonF64(sb, width)
-			sb.Append("}")
+			AppendJsonOp(sb, "lineWidth")
+			AppendJsonKeyF64(sb, "value", width)
+			sb.AppendByte(b'}')
 		}
 		.SetFont(font) => {
-			sb.Append("{\"op\":\"font\",\"value\":")
-			AppendJsonString(sb, font)
-			sb.Append("}")
+			AppendJsonOp(sb, "font")
+			AppendJsonKeyStr(sb, "value", font)
+			sb.AppendByte(b'}')
 		}
 		.Save => sb.Append("{\"op\":\"save\"}")
 		.Restore => sb.Append("{\"op\":\"restore\"}")
 		.Translate(x, y) => {
-			sb.Append("{\"op\":\"translate\",\"x\":")
-			AppendJsonF64(sb, x)
-			sb.Append(",\"y\":")
-			AppendJsonF64(sb, y)
-			sb.Append("}")
+			AppendJsonOp(sb, "translate")
+			AppendJsonKeyF64(sb, "x", x)
+			AppendJsonKeyF64(sb, "y", y)
+			sb.AppendByte(b'}')
 		}
 		.Rotate(angle) => {
-			sb.Append("{\"op\":\"rotate\",\"angle\":")
-			AppendJsonF64(sb, angle)
-			sb.Append("}")
+			AppendJsonOp(sb, "rotate")
+			AppendJsonKeyF64(sb, "angle", angle)
+			sb.AppendByte(b'}')
 		}
 		.Scale(x, y) => {
-			sb.Append("{\"op\":\"scale\",\"x\":")
-			AppendJsonF64(sb, x)
-			sb.Append(",\"y\":")
-			AppendJsonF64(sb, y)
-			sb.Append("}")
+			AppendJsonOp(sb, "scale")
+			AppendJsonKeyF64(sb, "x", x)
+			AppendJsonKeyF64(sb, "y", y)
+			sb.AppendByte(b'}')
 		}
 		.PutImageData(x, y, width, height, rgba) => {
-			sb.Append("{\"op\":\"putImageData\",\"x\":")
-			sb.AppendI64(x)
-			sb.Append(",\"y\":")
-			sb.AppendI64(y)
-			sb.Append(",\"width\":")
-			sb.AppendI64(width)
-			sb.Append(",\"height\":")
-			sb.AppendI64(height)
-			sb.Append(",\"rgbaBase64\":")
-			AppendJsonString(sb, Base64EncodeBytes(rgba))
-			sb.Append("}")
+			AppendJsonOp(sb, "putImageData")
+			AppendJsonKeyI64(sb, "x", x)
+			AppendJsonKeyI64(sb, "y", y)
+			AppendJsonKeyI64(sb, "width", width)
+			AppendJsonKeyI64(sb, "height", height)
+			AppendJsonKeyStr(sb, "rgbaBase64", Base64EncodeBytes(rgba))
+			sb.AppendByte(b'}')
 		}
 	}
 }
@@ -254,9 +230,7 @@ fun WriteCanvasCommandBinary(var w: BinWriter, cmd: CanvasCommand) {
 	}
 }
 
-/// Encodes a list of `CanvasCommand` operations as a compact JSON array.
-pub fun EncodeCanvasCommandsJson(cmds: List[CanvasCommand]) -> String {
-	let sb = StringBuilder.New()
+fun AppendCanvasCommandsJson(sb: StringBuilder, cmds: List[CanvasCommand]) {
 	sb.AppendByte(b'[')
 	var i = 0
 	for i < cmds.Len() {
@@ -267,6 +241,12 @@ pub fun EncodeCanvasCommandsJson(cmds: List[CanvasCommand]) -> String {
 		i += 1
 	}
 	sb.AppendByte(b']')
+}
+
+/// Encodes a list of `CanvasCommand` operations as a compact JSON array.
+pub fun EncodeCanvasCommandsJson(cmds: List[CanvasCommand]) -> String {
+	let sb = StringBuilder.New()
+	AppendCanvasCommandsJson(sb, cmds)
 	sb.Build()
 }
 
@@ -445,13 +425,11 @@ def Canvas2D {
 		let sb = StringBuilder.New()
 		sb.Append("{\"canvasId\":")
 		AppendJsonString(sb, self.canvasId)
-		sb.Append(",\"width\":")
-		sb.AppendI64(self.width)
-		sb.Append(",\"height\":")
-		sb.AppendI64(self.height)
+		AppendJsonKeyI64(sb, "width", self.width)
+		AppendJsonKeyI64(sb, "height", self.height)
 		sb.Append(",\"commands\":")
-		sb.Append(EncodeCanvasCommandsJson(self.commands))
-		sb.Append("}")
+		AppendCanvasCommandsJson(sb, self.commands)
+		sb.AppendByte(b'}')
 		sb.Build()
 	}
 
@@ -467,11 +445,7 @@ def Canvas2D {
 
 	pub fun EncodeBinary(self) -> List[U8] {
 		var w = BinWriter.New()
-		w.WriteU8(b'L')
-		w.WriteU8(b'C')
-		w.WriteU8(b'2')
-		w.WriteU8(b'D')
-		w.WriteU8(1)
+		w.WriteMagic(b'L', b'C', b'2', b'D', WIRE_BIN_VERSION)
 		w.WriteString(self.canvasId)
 		w.WriteI64Le(self.width)
 		w.WriteI64Le(self.height)

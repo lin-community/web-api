@@ -26,25 +26,22 @@ pub enum StorageCommand {
 fun WriteStorageCommandJson(sb: StringBuilder, cmd: StorageCommand) {
 	match cmd {
 		.SetItem(area, key, value) => {
-			sb.Append("{\"op\":\"setItem\",\"area\":")
-			AppendJsonString(sb, area.ToString())
-			sb.Append(",\"key\":")
-			AppendJsonString(sb, key)
-			sb.Append(",\"value\":")
-			AppendJsonString(sb, value)
-			sb.Append("}")
+			AppendJsonOp(sb, "setItem")
+			AppendJsonKeyStr(sb, "area", area.ToString())
+			AppendJsonKeyStr(sb, "key", key)
+			AppendJsonKeyStr(sb, "value", value)
+			sb.AppendByte(b'}')
 		}
 		.RemoveItem(area, key) => {
-			sb.Append("{\"op\":\"removeItem\",\"area\":")
-			AppendJsonString(sb, area.ToString())
-			sb.Append(",\"key\":")
-			AppendJsonString(sb, key)
-			sb.Append("}")
+			AppendJsonOp(sb, "removeItem")
+			AppendJsonKeyStr(sb, "area", area.ToString())
+			AppendJsonKeyStr(sb, "key", key)
+			sb.AppendByte(b'}')
 		}
 		.Clear(area) => {
-			sb.Append("{\"op\":\"clear\",\"area\":")
-			AppendJsonString(sb, area.ToString())
-			sb.Append("}")
+			AppendJsonOp(sb, "clear")
+			AppendJsonKeyStr(sb, "area", area.ToString())
+			sb.AppendByte(b'}')
 		}
 	}
 }
@@ -145,38 +142,36 @@ pub enum TimerCommand {
 fun WriteTimerCommandJson(sb: StringBuilder, cmd: TimerCommand) {
 	match cmd {
 		.SetTimeout(id, delayMs) => {
-			sb.Append("{\"op\":\"setTimeout\",\"id\":")
-			sb.AppendI64(id)
-			sb.Append(",\"delayMs\":")
-			sb.AppendI64(delayMs)
-			sb.Append("}")
+			AppendJsonOp(sb, "setTimeout")
+			AppendJsonKeyI64(sb, "id", id)
+			AppendJsonKeyI64(sb, "delayMs", delayMs)
+			sb.AppendByte(b'}')
 		}
 		.ClearTimeout(id) => {
-			sb.Append("{\"op\":\"clearTimeout\",\"id\":")
-			sb.AppendI64(id)
-			sb.Append("}")
+			AppendJsonOp(sb, "clearTimeout")
+			AppendJsonKeyI64(sb, "id", id)
+			sb.AppendByte(b'}')
 		}
 		.SetInterval(id, intervalMs) => {
-			sb.Append("{\"op\":\"setInterval\",\"id\":")
-			sb.AppendI64(id)
-			sb.Append(",\"intervalMs\":")
-			sb.AppendI64(intervalMs)
-			sb.Append("}")
+			AppendJsonOp(sb, "setInterval")
+			AppendJsonKeyI64(sb, "id", id)
+			AppendJsonKeyI64(sb, "intervalMs", intervalMs)
+			sb.AppendByte(b'}')
 		}
 		.ClearInterval(id) => {
-			sb.Append("{\"op\":\"clearInterval\",\"id\":")
-			sb.AppendI64(id)
-			sb.Append("}")
+			AppendJsonOp(sb, "clearInterval")
+			AppendJsonKeyI64(sb, "id", id)
+			sb.AppendByte(b'}')
 		}
 		.RequestAnimationFrame(id) => {
-			sb.Append("{\"op\":\"requestAnimationFrame\",\"id\":")
-			sb.AppendI64(id)
-			sb.Append("}")
+			AppendJsonOp(sb, "requestAnimationFrame")
+			AppendJsonKeyI64(sb, "id", id)
+			sb.AppendByte(b'}')
 		}
 		.CancelAnimationFrame(id) => {
-			sb.Append("{\"op\":\"cancelAnimationFrame\",\"id\":")
-			sb.AppendI64(id)
-			sb.Append("}")
+			AppendJsonOp(sb, "cancelAnimationFrame")
+			AppendJsonKeyI64(sb, "id", id)
+			sb.AppendByte(b'}')
 		}
 	}
 }
