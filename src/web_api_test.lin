@@ -386,7 +386,6 @@ fun TestWireJsonFastExponents(t: ^testing.Test) {
 	}
 
 	let neg = match ParseWireJson("-2.5E-2") {
-
 		.Ok(v) => *v
 		.Err(e) => {
 			t.Fail(e)
@@ -413,7 +412,6 @@ fun TestWireJsonFastExponents(t: ^testing.Test) {
 	}
 
 	let hugeNeg = match ParseWireJson("1e-1000000000") {
-
 		.Ok(v) => *v
 		.Err(e) => {
 			t.Fail(e)

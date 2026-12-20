@@ -33,6 +33,17 @@ jobs:
       - name: Verify toolchain
         run: lin --version
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Check JS bridge syntax
+        run: node --check js/lin_web_api.mjs
+
+      - name: Test JS bridge
+        run: node --test js/lin_web_api.test.mjs
+
       - name: Format check
         run: lin fmt --check
 
