@@ -11,6 +11,11 @@ const UTF16_SURROGATE_OFFSET: I64 = 0x10000
 const UNICODE_REPLACEMENT_CHAR: I64 = 0xFFFD
 // Cap JSON exponent magnitude to avoid I64 overflow and unnecessary scaling work (IEEE 754 F64 max exp is ~308)
 const JSON_MAX_EXPONENT_ABS: I64 = 10000
+// I64 bounds and decimal digit limits used by checked JSON integer parsing
+const I64_MAX: I64 = 9223372036854775807
+const I64_MIN: I64 = -9223372036854775807 - 1
+const I64_MAX_DIV10: I64 = 922337203685477580
+const I64_MIN_DIV10: I64 = -922337203685477580
 // Wire protocol constants
 const WIRE_BIN_VERSION: U8 = 1
 const DEFAULT_FETCH_TIMEOUT_MS: I64 = 30000
@@ -181,8 +186,10 @@ fun AppendJsonString(sb: StringBuilder, s: String) {
 }
 
 fun AppendJsonF64(sb: StringBuilder, v: F64) {
-	if v != v {
-		sb.Append("0")
+	// RFC 8259 has no NaN or Infinity literals; match JSON.stringify by emitting null.
+	// `v - v != 0.0` is true for NaN and both infinities, false for every finite F64.
+	if v - v != 0.0 {
+		sb.Append("null")
 		return
 	}
 	sb.AppendF64(v)
@@ -422,11 +429,29 @@ def WireJsonParser {
 			self.pos += 1
 		}
 		var intPart: I64 = 0
+		var intPartF: F64 = 0.0
+		var intOverflow = false
 		var digits = 0
 		for self.pos < self.src.Len() {
 			let b = self.src.ByteAt(self.pos)
 			if b >= b'0' && b <= b'9' {
-				intPart = intPart * 10 + (b - b'0') as I64
+				let d = (b - b'0') as I64
+				intPartF = intPartF * 10.0 + d as F64
+				if !intOverflow {
+					if neg {
+						if intPart < I64_MIN_DIV10 || intPart == I64_MIN_DIV10 && d > 8 {
+							intOverflow = true
+						} else {
+							intPart = intPart * 10 - d
+						}
+					} else {
+						if intPart > I64_MAX_DIV10 || intPart == I64_MAX_DIV10 && d > 7 {
+							intOverflow = true
+						} else {
+							intPart = intPart * 10 + d
+						}
+					}
+				}
 				digits += 1
 				self.pos += 1
 			} else {
@@ -480,10 +505,10 @@ def WireJsonParser {
 			if expDigits == 0 { return .Err("web-api: invalid exponent in number") }
 		}
 		if !isFloat {
-			let v = if neg { -intPart } else { intPart }
-			return .Ok(box WireJson.Int(v))
+			if intOverflow { return .Err("web-api: JSON integer overflow") }
+			return .Ok(box WireJson.Int(intPart))
 		}
-		var f = intPart as F64 + fracPart / fracDiv
+		var f = intPartF + fracPart / fracDiv
 		if hasExp {
 			let signedExp = expSign * expVal
 			if signedExp != 0 {

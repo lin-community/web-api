@@ -67,6 +67,14 @@ let reqJson = req.EncodeJson()   // pass to executeLinFetch(reqJson) in JS
 let reqBin = req.EncodeBinary()  // or binary frame for WASM linear memory
 ```
 
+`executeLinFetch` never rejects on network, DNS, timeout, or aborted requests; it resolves to a
+`FetchResponse`-compatible JSON error payload:
+`{ "status": 0, "statusText": "", "ok": false, "headers": [], "bodyBase64": "", "error": "<message>" }`.
+
+JSON wire parsing rejects integers outside the signed 64-bit range (including `I64_MIN`/`I64_MAX`
+boundaries), and non-finite floating-point values (`NaN` / `±Infinity`) serialize as `null` per
+RFC 8259 / `JSON.stringify` instead of emitting invalid JSON tokens.
+
 ### 4. WebAudio (`AudioGraph`, `OscillatorType`, `BiquadFilterType`, `PcmBuffer`)
 
 ```lin

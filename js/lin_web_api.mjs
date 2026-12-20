@@ -295,6 +295,9 @@ export class LinCanvasHost {
 /**
  * Executes a Lin `FetchRequest.EncodeJson()` payload using browser `fetch()` and returns
  * a JSON string compatible with `FetchResponse.DecodeJson()`.
+ *
+ * Network/DNS/abort failures never reject: they resolve to a structured error payload
+ * `{ status: 0, statusText: '', ok: false, headers: [], bodyBase64: '', error: <message> }`.
  */
 export async function executeLinFetch(requestJson) {
   const req = typeof requestJson === 'string' ? JSON.parse(requestJson) : requestJson
@@ -321,19 +324,34 @@ export async function executeLinFetch(requestJson) {
     timer = setTimeout(() => controller.abort(), req.timeoutMs)
   }
   try {
-    const res = await fetch(req.url, init)
-    const buf = new Uint8Array(await res.arrayBuffer())
-    const outHeaders = []
-    res.headers.forEach((value, name) => {
-      outHeaders.push({ name, value })
-    })
-    return JSON.stringify({
-      status: res.status,
-      statusText: res.statusText || '',
-      ok: res.ok,
-      headers: outHeaders,
-      bodyBase64: bytesToBase64(buf),
-    })
+    try {
+      const res = await fetch(req.url, init)
+      const buf = new Uint8Array(await res.arrayBuffer())
+      const outHeaders = []
+      res.headers.forEach((value, name) => {
+        outHeaders.push({ name, value })
+      })
+      return JSON.stringify({
+        status: res.status,
+        statusText: res.statusText || '',
+        ok: res.ok,
+        headers: outHeaders,
+        bodyBase64: bytesToBase64(buf),
+      })
+    } catch (err) {
+      const message =
+        err && typeof err.message === 'string' && err.message.length > 0
+          ? err.message
+          : String(err)
+      return JSON.stringify({
+        status: 0,
+        statusText: '',
+        ok: false,
+        headers: [],
+        bodyBase64: '',
+        error: message,
+      })
+    }
   } finally {
     if (timer !== null) clearTimeout(timer)
   }
