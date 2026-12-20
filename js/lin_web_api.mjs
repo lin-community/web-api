@@ -29,7 +29,37 @@ export class LinDomHost {
     this.root = rootElement
     this.onEvent = onEvent
     this.nodes = new Map([[0, rootElement]])
+    this.nodeIds = new Map()
+    if (rootElement) this.nodeIds.set(rootElement, 0)
     this.listeners = new Map()
+    this.nodeListeners = new Map()
+  }
+
+  cleanupSubtree(node, id = undefined) {
+    if (!node) return
+    const resolvedId = id !== undefined ? id : this.nodeIds.get(node)
+    if (node.childNodes && node.childNodes.length > 0) {
+      const children = Array.from(node.childNodes)
+      for (const child of children) {
+        this.cleanupSubtree(child)
+      }
+    }
+    if (resolvedId !== undefined) {
+      const perNode = this.nodeListeners.get(resolvedId)
+      if (perNode) {
+        for (const [key, entry] of perNode) {
+          if (node.removeEventListener) {
+            node.removeEventListener(entry.event, entry.handler)
+          }
+          this.listeners.delete(key)
+        }
+        this.nodeListeners.delete(resolvedId)
+      }
+      if (resolvedId !== 0) {
+        this.nodes.delete(resolvedId)
+        this.nodeIds.delete(node)
+      }
+    }
   }
 
   applyJson(jsonText) {
@@ -45,11 +75,13 @@ export class LinDomHost {
       case 'createElement': {
         const el = document.createElement(cmd.tag)
         this.nodes.set(cmd.id, el)
+        this.nodeIds.set(el, cmd.id)
         break
       }
       case 'createText': {
         const node = document.createTextNode(cmd.text ?? '')
         this.nodes.set(cmd.id, node)
+        this.nodeIds.set(node, cmd.id)
         break
       }
       case 'setAttr': {
@@ -69,7 +101,14 @@ export class LinDomHost {
       }
       case 'setText': {
         const node = this.nodes.get(cmd.id)
-        if (node) node.textContent = cmd.text ?? ''
+        if (node) {
+          if (node.nodeType !== 3 && node.childNodes && node.childNodes.length > 0) {
+            for (const child of Array.from(node.childNodes)) {
+              this.cleanupSubtree(child)
+            }
+          }
+          node.textContent = cmd.text ?? ''
+        }
         break
       }
       case 'appendChild': {
@@ -83,6 +122,7 @@ export class LinDomHost {
         const child = this.nodes.get(cmd.child)
         if (parent && child && child.parentNode === parent) {
           parent.removeChild(child)
+          this.cleanupSubtree(child, cmd.child)
         }
         break
       }
@@ -92,6 +132,7 @@ export class LinDomHost {
         const newChild = this.nodes.get(cmd.newChild)
         if (parent && oldChild && newChild && oldChild.parentNode === parent) {
           parent.replaceChild(newChild, oldChild)
+          this.cleanupSubtree(oldChild, cmd.oldChild)
         }
         break
       }
@@ -109,6 +150,12 @@ export class LinDomHost {
           }
         }
         this.listeners.set(key, handler)
+        let perNode = this.nodeListeners.get(cmd.id)
+        if (!perNode) {
+          perNode = new Map()
+          this.nodeListeners.set(cmd.id, perNode)
+        }
+        perNode.set(key, { event: cmd.event, handler })
         el.addEventListener(cmd.event, handler)
         break
       }
@@ -119,6 +166,11 @@ export class LinDomHost {
         if (el && handler) {
           el.removeEventListener(cmd.event, handler)
           this.listeners.delete(key)
+          const perNode = this.nodeListeners.get(cmd.id)
+          if (perNode) {
+            perNode.delete(key)
+            if (perNode.size === 0) this.nodeListeners.delete(cmd.id)
+          }
         }
         break
       }

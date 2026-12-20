@@ -1,5 +1,17 @@
 //! Pure-Lin wire serialization helpers (JSON, Base64, compact binary) for browser host communication.
 
+import core.math
+
+// UTF-16 surrogate range (Unicode Standard §3.8 / RFC 8259 §7)
+const UTF16_HIGH_SURROGATE_MIN: I64 = 0xD800
+const UTF16_HIGH_SURROGATE_MAX: I64 = 0xDBFF
+const UTF16_LOW_SURROGATE_MIN: I64 = 0xDC00
+const UTF16_LOW_SURROGATE_MAX: I64 = 0xDFFF
+const UTF16_SURROGATE_OFFSET: I64 = 0x10000
+const UNICODE_REPLACEMENT_CHAR: I64 = 0xFFFD
+// Cap JSON exponent magnitude to avoid I64 overflow and unnecessary scaling work (IEEE 754 F64 max exp is ~308)
+const JSON_MAX_EXPONENT_ABS: I64 = 10000
+
 // --- String & Byte Conversion Helpers ---
 
 pub fun StringToBytes(s: String) -> List[U8] {
@@ -246,6 +258,37 @@ def WireJsonParser {
 		-1
 	}
 
+	fun ParseHex4At(src: String, offset: I64) -> I64 ! String {
+		if offset + 4 > src.Len() { return .Err("web-api: short \\u escape") }
+		var code: I64 = 0
+		var k = 0
+		for k < 4 {
+			let d = WireJsonParser.ParseHexDigit(src.ByteAt(offset + k))
+			if d < 0 { return .Err("web-api: invalid hex in \\u escape") }
+			code = code << 4 | d
+			k += 1
+		}
+		.Ok(code)
+	}
+
+	fun AppendUtf8CodePoint(sb: StringBuilder, code: I64) {
+		if code < 0x80 {
+			sb.AppendByte(code as U8)
+		} else if code < 0x800 {
+			sb.AppendByte((0xC0 | code >> 6) as U8)
+			sb.AppendByte((0x80 | code & 0x3F) as U8)
+		} else if code < 0x10000 {
+			sb.AppendByte((0xE0 | code >> 12) as U8)
+			sb.AppendByte((0x80 | code >> 6 & 0x3F) as U8)
+			sb.AppendByte((0x80 | code & 0x3F) as U8)
+		} else {
+			sb.AppendByte((0xF0 | code >> 18) as U8)
+			sb.AppendByte((0x80 | code >> 12 & 0x3F) as U8)
+			sb.AppendByte((0x80 | code >> 6 & 0x3F) as U8)
+			sb.AppendByte((0x80 | code & 0x3F) as U8)
+		}
+	}
+
 	fun ParseString(var self) -> String ! String {
 		if self.Peek() != .Some(b'"') { return .Err("web-api: expected '\"'") }
 		self.pos += 1
@@ -277,25 +320,31 @@ def WireJsonParser {
 				} else if esc == b'f' {
 					sb.AppendByte(12)
 				} else if esc == b'u' {
-					if self.pos + 4 > self.src.Len() { return .Err("web-api: short \\u escape") }
-					var code: I64 = 0
-					var k = 0
-					for k < 4 {
-						let d = WireJsonParser.ParseHexDigit(self.src.ByteAt(self.pos + k))
-						if d < 0 { return .Err("web-api: invalid hex in \\u escape") }
-						code = code << 4 | d
-						k += 1
+					let code = match WireJsonParser.ParseHex4At(self.src, self.pos) {
+						.Ok(v) => v
+						.Err(e) => return .Err(e)
 					}
 					self.pos += 4
-					if code < 0x80 {
-						sb.AppendByte(code as U8)
-					} else if code < 0x800 {
-						sb.AppendByte((0xC0 | code >> 6) as U8)
-						sb.AppendByte((0x80 | code & 0x3F) as U8)
+					if code >= UTF16_HIGH_SURROGATE_MIN && code <= UTF16_HIGH_SURROGATE_MAX {
+						if self.pos + 6 <= self.src.Len() && self.src.ByteAt(self.pos) == b'\\' && self.src.ByteAt(self.pos + 1) == b'u' {
+							let low = match WireJsonParser.ParseHex4At(self.src, self.pos + 2) {
+								.Ok(v) => v
+								.Err(e) => return .Err(e)
+							}
+							if low >= UTF16_LOW_SURROGATE_MIN && low <= UTF16_LOW_SURROGATE_MAX {
+								self.pos += 6
+								let cp = UTF16_SURROGATE_OFFSET + (code - UTF16_HIGH_SURROGATE_MIN << 10) + (low - UTF16_LOW_SURROGATE_MIN)
+								WireJsonParser.AppendUtf8CodePoint(sb, cp)
+							} else {
+								WireJsonParser.AppendUtf8CodePoint(sb, UNICODE_REPLACEMENT_CHAR)
+							}
+						} else {
+							WireJsonParser.AppendUtf8CodePoint(sb, UNICODE_REPLACEMENT_CHAR)
+						}
+					} else if code >= UTF16_LOW_SURROGATE_MIN && code <= UTF16_LOW_SURROGATE_MAX {
+						WireJsonParser.AppendUtf8CodePoint(sb, UNICODE_REPLACEMENT_CHAR)
 					} else {
-						sb.AppendByte((0xE0 | code >> 12) as U8)
-						sb.AppendByte((0x80 | code >> 6 & 0x3F) as U8)
-						sb.AppendByte((0x80 | code & 0x3F) as U8)
+						WireJsonParser.AppendUtf8CodePoint(sb, code)
 					}
 				} else {
 					sb.AppendByte(esc)
@@ -356,15 +405,20 @@ def WireJsonParser {
 			} else if self.Peek() == .Some(b'+') {
 				self.pos += 1
 			}
+			var expDigits = 0
 			for self.pos < self.src.Len() {
 				let b = self.src.ByteAt(self.pos)
 				if b >= b'0' && b <= b'9' {
-					expVal = expVal * 10 + (b - b'0') as I64
+					if expVal < JSON_MAX_EXPONENT_ABS {
+						expVal = expVal * 10 + (b - b'0') as I64
+					}
+					expDigits += 1
 					self.pos += 1
 				} else {
 					break
 				}
 			}
+			if expDigits == 0 { return .Err("web-api: invalid exponent in number") }
 		}
 		if !isFloat {
 			let v = if neg { -intPart } else { intPart }
@@ -372,14 +426,9 @@ def WireJsonParser {
 		}
 		var f = intPart as F64 + fracPart / fracDiv
 		if hasExp {
-			var e = 0
-			for e < expVal {
-				if expSign > 0 {
-					f *= 10.0
-				} else {
-					f /= 10.0
-				}
-				e += 1
+			let signedExp = expSign * expVal
+			if signedExp != 0 {
+				f = f * math.Pow(10.0, signedExp as F64)
 			}
 		}
 		if neg {

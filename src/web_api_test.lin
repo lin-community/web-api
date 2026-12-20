@@ -305,3 +305,130 @@ fun TestStorageTimersAndHostBatch(t: ^testing.Test) {
 	t.Assert(Contains(batch, "\"storage\":["))
 	t.Assert(Contains(batch, "\"timers\":["))
 }
+
+@Test
+fun TestWireJsonSurrogatePairsAndUnicodeEscapes(t: ^testing.Test) {
+	// WA-1: Emoji surrogate pair \uD83D\uDE00 (😀 = F0 9F 98 80)
+	let emojiJson = "\"hi \\uD83D\\uDE00 \\uD83C\\uDF89!\""
+	let emojiNode = match ParseWireJson(emojiJson) {
+		.Ok(v) => *v
+		.Err(e) => {
+			t.Fail(e)
+			WireJson.Null
+		}
+	}
+	let decoded = match WireAsString(emojiNode) {
+		.Some(s) => s
+		.None => {
+			t.Fail("expected string")
+			""
+		}
+	}
+	t.Equal(decoded, "hi 😀 🎉!")
+	// Verify exact 4-byte UTF-8 sequence for 😀 starting at byte index 3
+	t.Equal(decoded.ByteAt(3) as I64, 0xF0)
+	t.Equal(decoded.ByteAt(4) as I64, 0x9F)
+	t.Equal(decoded.ByteAt(5) as I64, 0x98)
+	t.Equal(decoded.ByteAt(6) as I64, 0x80)
+
+	// BMP escape (2-byte and 3-byte UTF-8)
+	let bmpNode = match ParseWireJson("\"\\u0041\\u00E9\\u4E2D\"") {
+		.Ok(v) => *v
+		.Err(e) => {
+			t.Fail(e)
+			WireJson.Null
+		}
+	}
+	t.Assert(WireAsString(bmpNode) == .Some("Aé中"))
+
+	// Unpaired high or low surrogate produces valid UTF-8 replacement char U+FFFD
+	let unpairedNode = match ParseWireJson("\"\\uD83D\\u0041\"") {
+		.Ok(v) => *v
+		.Err(e) => {
+			t.Fail(e)
+			WireJson.Null
+		}
+	}
+	let unpairedStr = match WireAsString(unpairedNode) {
+		.Some(s) => s
+		.None => ""
+	}
+	t.Equal(unpairedStr.Len(), 4)
+	t.Equal(unpairedStr.ByteAt(0) as I64, 0xEF)
+	t.Equal(unpairedStr.ByteAt(1) as I64, 0xBF)
+	t.Equal(unpairedStr.ByteAt(2) as I64, 0xBD)
+	t.Equal(unpairedStr.ByteAt(3) as I64, b'A' as I64)
+
+	// Surrogate pair inside FetchResponse statusText
+	let resp = match FetchResponse.DecodeJson("{\"status\":200,\"statusText\":\"OK \\uD83D\\uDE00\",\"ok\":true,\"headers\":[],\"bodyBase64\":\"\"}") {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail(e)
+			FetchResponse.New(0, "", [], [])
+		}
+	}
+	t.Equal(resp.statusText, "OK 😀")
+}
+
+@Test
+fun TestWireJsonFastExponents(t: ^testing.Test) {
+	// WA-2: Standard and extreme exponents must evaluate via math.Pow without hanging
+	let pos = match ParseWireJson("1.5e3") {
+		.Ok(v) => *v
+		.Err(e) => {
+			t.Fail(e)
+			WireJson.Null
+		}
+	}
+	match pos {
+		.Float(f) => t.Assert(math.Abs(f - 1500.0) < 0.001)
+		_ => t.Fail("expected float")
+	}
+
+	let neg = match ParseWireJson("-2.5E-2") {
+
+		.Ok(v) => *v
+		.Err(e) => {
+			t.Fail(e)
+			WireJson.Null
+		}
+	}
+
+	match neg {
+		.Float(f) => t.Assert(math.Abs(f - -0.025) < 0.000001)
+		_ => t.Fail("expected float")
+	}
+
+	// Huge exponents must return promptly without O(exp) loop
+	let hugePos = match ParseWireJson("1e1000000000") {
+		.Ok(v) => *v
+		.Err(e) => {
+			t.Fail(e)
+			WireJson.Null
+		}
+	}
+	match hugePos {
+		.Float(f) => t.Assert(f > 1.0e100)
+		_ => t.Fail("expected float for huge positive exponent")
+	}
+
+	let hugeNeg = match ParseWireJson("1e-1000000000") {
+
+		.Ok(v) => *v
+		.Err(e) => {
+			t.Fail(e)
+			WireJson.Null
+		}
+	}
+
+	match hugeNeg {
+		.Float(f) => t.Assert(f == 0.0)
+		_ => t.Fail("expected float for huge negative exponent")
+	}
+
+	// Missing digits after exponent marker must error
+	match ParseWireJson("1e+") {
+		.Ok(_) => t.Fail("expected error for incomplete exponent")
+		.Err(_) => {}
+	}
+}
