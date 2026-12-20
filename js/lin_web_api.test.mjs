@@ -143,3 +143,63 @@ test('LinDomHost cleans up nodes and listeners on removeChild, replaceChild, and
     globalThis.document = prevDoc
   }
 })
+
+import { executeLinFetch } from './lin_web_api.mjs'
+
+test('executeLinFetch converts rejected fetch into structured error payload', async () => {
+  const prevFetch = globalThis.fetch
+  globalThis.fetch = async () => {
+    throw new Error('network down: DNS lookup failed')
+  }
+  try {
+    const requestJson = JSON.stringify({
+      url: 'https://unreachable.example/api',
+      method: 'GET',
+      headers: [],
+      bodyBase64: '',
+      credentials: 'same-origin',
+      timeoutMs: 0,
+    })
+    const out = await executeLinFetch(requestJson)
+    assert.equal(typeof out, 'string')
+    const parsed = JSON.parse(out)
+    assert.equal(parsed.status, 0)
+    assert.equal(parsed.ok, false)
+    assert.equal(parsed.statusText, '')
+    assert.deepEqual(parsed.headers, [])
+    assert.equal(parsed.bodyBase64, '')
+    assert.match(parsed.error, /network down: DNS lookup failed/)
+  } finally {
+    globalThis.fetch = prevFetch
+  }
+})
+
+test('executeLinFetch preserves successful response shape', async () => {
+  const prevFetch = globalThis.fetch
+  globalThis.fetch = async () => ({
+    status: 200,
+    statusText: 'OK',
+    ok: true,
+    headers: new Headers({ 'content-type': 'text/plain' }),
+    arrayBuffer: async () => new TextEncoder().encode('pong').buffer,
+  })
+  try {
+    const requestJson = JSON.stringify({
+      url: 'https://example.test/ping',
+      method: 'GET',
+      headers: [],
+      bodyBase64: '',
+      credentials: 'same-origin',
+      timeoutMs: 0,
+    })
+    const parsed = JSON.parse(await executeLinFetch(requestJson))
+    assert.equal(parsed.status, 200)
+    assert.equal(parsed.statusText, 'OK')
+    assert.equal(parsed.ok, true)
+    assert.equal(parsed.headers[0].name, 'content-type')
+    assert.equal(parsed.headers[0].value, 'text/plain')
+    assert.equal(parsed.bodyBase64, 'cG9uZw==')
+  } finally {
+    globalThis.fetch = prevFetch
+  }
+})

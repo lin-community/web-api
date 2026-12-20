@@ -559,6 +559,108 @@ fun TestCanvasStateRestoreAndClear(t: ^testing.Test) {
 	t.Assert(Contains(canvas.EncodeJson(), "\"commands\":[]"))
 }
 
+@Test
+fun TestWireJsonIntegerOverflowBounds(t: ^testing.Test) {
+	// Valid signed 64-bit boundaries must parse exactly
+	let maxNode = match ParseWireJson("9223372036854775807") {
+		.Ok(v) => *v
+		.Err(e) => {
+			t.Fail(e)
+			WireJson.Null
+		}
+	}
+	match maxNode {
+		.Int(n) => t.Equal(n, 9223372036854775807)
+		_ => t.Fail("expected I64 max integer")
+	}
+
+	let minNode = match ParseWireJson("-9223372036854775808") {
+		.Ok(v) => *v
+		.Err(e) => {
+			t.Fail(e)
+			WireJson.Null
+		}
+	}
+	match minNode {
+		.Int(n) => t.Equal(n, -9223372036854775807 - 1)
+		_ => t.Fail("expected I64 min integer")
+	}
+
+	// One past I64 bounds on either side must be rejected instead of wrapping
+	match ParseWireJson("9223372036854775808") {
+		.Ok(_) => t.Fail("expected overflow error for I64 max + 1")
+		.Err(_) => {}
+	}
+	match ParseWireJson("-9223372036854775809") {
+		.Ok(_) => t.Fail("expected overflow error for I64 min - 1")
+		.Err(_) => {}
+	}
+	match ParseWireJson("18446744073709551616") {
+		.Ok(_) => t.Fail("expected overflow error for 2^64")
+		.Err(_) => {}
+	}
+	match ParseWireJson("-999999999999999999999999999999") {
+		.Ok(_) => t.Fail("expected overflow error for huge negative integer")
+		.Err(_) => {}
+	}
+
+	// Values just inside bounds remain valid
+	let nearMax = match ParseWireJson("9223372036854775806") {
+		.Ok(v) => *v
+		.Err(e) => {
+			t.Fail(e)
+			WireJson.Null
+		}
+	}
+	match nearMax {
+		.Int(n) => t.Equal(n, 9223372036854775806)
+		_ => t.Fail("expected I64 max - 1 integer")
+	}
+	let nearMin = match ParseWireJson("-9223372036854775807") {
+		.Ok(v) => *v
+		.Err(e) => {
+			t.Fail(e)
+			WireJson.Null
+		}
+	}
+	match nearMin {
+		.Int(n) => t.Equal(n, -9223372036854775807)
+		_ => t.Fail("expected I64 min + 1 integer")
+	}
+
+	// Overflow-sized integer digits inside an exponent/fraction float still parse as F64
+	let bigFloat = match ParseWireJson("18446744073709551616.5") {
+		.Ok(v) => *v
+		.Err(e) => {
+			t.Fail(e)
+			WireJson.Null
+		}
+	}
+	match bigFloat {
+		.Float(f) => t.Assert(f > 1.8e19)
+		_ => t.Fail("expected float for large fractional number")
+	}
+}
+
+@Test
+fun TestWireJsonNonFiniteSerializesAsNull(t: ^testing.Test) {
+	let big = 1.0e300
+	let inf = big * big
+	let nan = inf - inf
+	var canvas = Canvas2D.New("nonfinite", 16, 16)
+	canvas.FillRect(inf, nan, -inf, 1.0)
+	let json = canvas.EncodeJson()
+	t.Assert(Contains(json, "\"x\":null"))
+	t.Assert(Contains(json, "\"y\":null"))
+	t.Assert(Contains(json, "\"w\":null"))
+	t.Assert(Contains(json, "\"h\":1"))
+	// Result must be valid JSON parseable by the wire parser
+	match ParseWireJson(json) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail(e)
+	}
+}
+
 @Bench
 fun BenchWireJsonRoundTrip(b: ^testing.Bench) {
 	let headers: List[HttpHeader] = [HttpHeader{ name: "Content-Type"; value: "application/json; charset=utf-8" }, HttpHeader{ name: "X-Request-Id"; value: "bench-req-001" }]
