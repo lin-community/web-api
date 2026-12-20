@@ -212,6 +212,35 @@ fun TestFetchRequestAndResponseRoundTrips(t: ^testing.Test) {
 	// Non-2xx status sets ok = false
 	let errResp = FetchResponse.New(404, "Not Found", [], StringToBytes("missing"))
 	t.Assert(!errResp.ok)
+
+	// JS host network-failure payload carries the error message through DecodeJson.
+	let netErr = match FetchResponse.DecodeJson("{\"status\":0,\"statusText\":\"\",\"ok\":false,\"headers\":[],\"bodyBase64\":\"\",\"error\":\"Failed to fetch\"}") {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail(e)
+			FetchResponse.New(0, "", [], [])
+		}
+	}
+	t.Equal(netErr.status, 0)
+	t.Assert(!netErr.ok)
+	t.Equal(netErr.error, "Failed to fetch")
+	let netErrRound = match FetchResponse.DecodeJson(netErr.EncodeJson()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail(e)
+			FetchResponse.New(0, "", [], [])
+		}
+	}
+	t.Equal(netErrRound.error, "Failed to fetch")
+	let netErrBin = match FetchResponse.DecodeBinary(netErr.EncodeBinary()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail(e)
+			FetchResponse.New(0, "", [], [])
+		}
+	}
+	t.Equal(netErrBin.status, 0)
+	t.Equal(netErrBin.error, "Failed to fetch")
 }
 
 @Test
@@ -530,6 +559,70 @@ fun TestFetchErrorPaths(t: ^testing.Test) {
 	}
 	match FetchResponse.DecodeBinary([b'L', b'F', b'R']) {
 		.Ok(_) => t.Fail("expected truncated binary error")
+		.Err(_) => {}
+	}
+}
+
+@Test
+fun TestFetchResponseBinaryLegacyAndTruncatedError(t: ^testing.Test) {
+	let resp = FetchResponse{
+		status: 200
+		statusText: "OK"
+		ok: true
+		headers: []
+		body: StringToBytes("body")
+		error: ""
+	}
+	let full = resp.EncodeBinary()
+
+	// Legacy frame without the trailing `error` field ends cleanly right after body.
+	var legacy: List[U8] = []
+	var li = 0
+	for li < full.Len() - 4 {
+		legacy.Push(full[li])
+		li += 1
+	}
+	let decoded = match FetchResponse.DecodeBinary(legacy) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail(e)
+			FetchResponse.New(0, "", [], [])
+		}
+	}
+	t.Equal(decoded.status, 200)
+	t.Equal(decoded.Text(), "body")
+	t.Equal(decoded.error, "")
+
+	// Truncated trailing error length prefix must return an error.
+	var truncPrefix: List[U8] = []
+	var pi = 0
+	for pi < full.Len() - 2 {
+		truncPrefix.Push(full[pi])
+		pi += 1
+	}
+	match FetchResponse.DecodeBinary(truncPrefix) {
+		.Ok(_) => t.Fail("expected error for truncated error length prefix")
+		.Err(_) => {}
+	}
+
+	// Truncated trailing error payload with a non-empty error must also error.
+	let netErr = FetchResponse{
+		status: 0
+		statusText: ""
+		ok: false
+		headers: []
+		body: []
+		error: "Failed to fetch"
+	}
+	let netFull = netErr.EncodeBinary()
+	var truncPayload: List[U8] = []
+	var pi2 = 0
+	for pi2 < netFull.Len() - 3 {
+		truncPayload.Push(netFull[pi2])
+		pi2 += 1
+	}
+	match FetchResponse.DecodeBinary(truncPayload) {
+		.Ok(_) => t.Fail("expected error for truncated error payload")
 		.Err(_) => {}
 	}
 }

@@ -452,6 +452,8 @@ pub struct FetchResponse {
 	pub ok: Bool
 	pub headers: List[HttpHeader]
 	pub body: List[U8]
+	/// Network/DNS/abort failure message reported by the JS host (empty for HTTP responses).
+	pub error: String = ""
 }
 
 def FetchResponse {
@@ -463,6 +465,7 @@ def FetchResponse {
 			ok: status >= 200 && status < 300
 			headers: headers
 			body: body
+			error: ""
 		}
 	}
 
@@ -495,6 +498,7 @@ def FetchResponse {
 		sb.Append(",\"headers\":")
 		AppendHttpHeadersJson(sb, self.headers)
 		AppendJsonKeyStr(sb, "bodyBase64", Base64EncodeBytes(self.body))
+		AppendJsonKeyStr(sb, "error", self.error)
 		sb.AppendByte(b'}')
 		sb.Build()
 	}
@@ -538,6 +542,18 @@ def FetchResponse {
 			}
 			.None => {}
 		}
+		var error = ""
+		match WireObjGet(root, "error") {
+			.Some(v) => {
+				match WireAsString(*v) {
+					.Some(s) => {
+						error = s
+					}
+					.None => {}
+				}
+			}
+			.None => {}
+		}
 		let headers = DecodeHttpHeadersJson(root)
 		let body = match DecodeWireBodyBytes(root) {
 			.Ok(bs) => bs
@@ -549,6 +565,7 @@ def FetchResponse {
 			ok: ok
 			headers: headers
 			body: body
+			error: error
 		})
 	}
 
@@ -562,6 +579,7 @@ def FetchResponse {
 		w.WriteU8(if self.ok { 1 } else { 0 })
 		WriteHttpHeadersBinary(var w, self.headers)
 		w.WriteBytes(self.body)
+		w.WriteString(self.error)
 		w.buf
 	}
 
@@ -593,12 +611,25 @@ def FetchResponse {
 			.Ok(v) => v
 			.Err(e) => return .Err(e)
 		}
+		// Trailing `error` string is optional so frames written before it was added still decode.
+		// Only clean EOF immediately after the body means the field is absent; if bytes remain,
+		// a truncated or malformed trailing string must be reported as an error.
+		var error = ""
+		if r.pos < r.data.Len() {
+			match r.ReadString() {
+				.Ok(v) => {
+					error = v
+				}
+				.Err(e) => return .Err(e)
+			}
+		}
 		.Ok(FetchResponse{
 			status: status
 			statusText: statusText
 			ok: okByte != 0
 			headers: headers
 			body: body
+			error: error
 		})
 	}
 }
