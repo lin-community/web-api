@@ -1,0 +1,293 @@
+//! Pure-Lin Web Storage, Timer / `requestAnimationFrame` scheduler, and unified host batch envelope.
+
+/// Browser storage area (`localStorage` or `sessionStorage`).
+pub enum StorageArea {
+	Local
+	Session
+}
+
+def StorageArea {
+	/// Returns `"local"` or `"session"`.
+	pub fun ToString(self) -> String {
+		match self {
+			.Local => "local"
+			.Session => "session"
+		}
+	}
+}
+
+/// Command mutating browser `localStorage` or `sessionStorage`.
+pub enum StorageCommand {
+	SetItem(StorageArea, String, String)
+	RemoveItem(StorageArea, String)
+	Clear(StorageArea)
+}
+
+fun WriteStorageCommandJson(sb: StringBuilder, cmd: StorageCommand) {
+	match cmd {
+		.SetItem(area, key, value) => {
+			sb.Append("{\"op\":\"setItem\",\"area\":")
+			AppendJsonString(sb, area.ToString())
+			sb.Append(",\"key\":")
+			AppendJsonString(sb, key)
+			sb.Append(",\"value\":")
+			AppendJsonString(sb, value)
+			sb.Append("}")
+		}
+		.RemoveItem(area, key) => {
+			sb.Append("{\"op\":\"removeItem\",\"area\":")
+			AppendJsonString(sb, area.ToString())
+			sb.Append(",\"key\":")
+			AppendJsonString(sb, key)
+			sb.Append("}")
+		}
+		.Clear(area) => {
+			sb.Append("{\"op\":\"clear\",\"area\":")
+			AppendJsonString(sb, area.ToString())
+			sb.Append("}")
+		}
+	}
+}
+
+/// Encodes storage commands as a compact JSON array.
+pub fun EncodeStorageCommandsJson(cmds: List[StorageCommand]) -> String {
+	let sb = StringBuilder.New()
+	sb.AppendByte(b'[')
+	var i = 0
+	for i < cmds.Len() {
+		if i > 0 {
+			sb.AppendByte(b',')
+		}
+		WriteStorageCommandJson(sb, cmds[i])
+		i += 1
+	}
+	sb.AppendByte(b']')
+	sb.Build()
+}
+
+/// Dual-mode Web Storage mirror that tracks local values in memory while emitting JS host commands.
+pub struct WebStorage {
+	pub area: StorageArea
+	values: Map[String, String]
+	commands: List[StorageCommand]
+}
+
+def WebStorage {
+	/// Creates a `WebStorage` handle backed by an in-memory mirror.
+	pub fun New(area: StorageArea) -> WebStorage {
+		WebStorage{ area: area; values: Map.New(); commands: [] }
+	}
+
+	/// Stores `key -> value` locally and queues a `SetItem` host command.
+
+	pub fun SetItem(var self, key: String, value: String) {
+		self.values.Set(key, value)
+		self.commands.Push(.SetItem(self.area, key, value))
+	}
+
+	/// Reads the current mirrored value for `key`.
+
+	pub fun GetItem(self, key: String) -> ?String {
+		self.values.Get(key)
+	}
+
+	/// Removes `key` locally and queues a `RemoveItem` host command.
+
+	pub fun RemoveItem(var self, key: String) {
+		_ = self.values.Delete(key)
+		self.commands.Push(.RemoveItem(self.area, key))
+	}
+
+	/// Clears all keys locally and queues a `Clear` host command.
+
+	pub fun Clear(var self) {
+		self.values = Map.New()
+		self.commands.Push(.Clear(self.area))
+	}
+
+	/// Returns the number of stored keys in the local mirror.
+
+	pub fun Len(self) -> I64 {
+		self.values.Len()
+	}
+
+	/// Returns the number of queued host commands.
+
+	pub fun CommandCount(self) -> I64 {
+		self.commands.Len()
+	}
+
+	/// Encodes queued commands as JSON without clearing the queue.
+
+	pub fun EncodeJson(self) -> String {
+		EncodeStorageCommandsJson(self.commands)
+	}
+
+	/// Encodes queued commands as JSON and clears the queue.
+
+	pub fun DrainJson(var self) -> String {
+		let json = EncodeStorageCommandsJson(self.commands)
+		self.commands.Clear()
+		json
+	}
+}
+
+/// Browser timer and `requestAnimationFrame` scheduling commands.
+pub enum TimerCommand {
+	SetTimeout(I64, I64)
+	ClearTimeout(I64)
+	SetInterval(I64, I64)
+	ClearInterval(I64)
+	RequestAnimationFrame(I64)
+	CancelAnimationFrame(I64)
+}
+
+fun WriteTimerCommandJson(sb: StringBuilder, cmd: TimerCommand) {
+	match cmd {
+		.SetTimeout(id, delayMs) => {
+			sb.Append("{\"op\":\"setTimeout\",\"id\":")
+			sb.AppendI64(id)
+			sb.Append(",\"delayMs\":")
+			sb.AppendI64(delayMs)
+			sb.Append("}")
+		}
+		.ClearTimeout(id) => {
+			sb.Append("{\"op\":\"clearTimeout\",\"id\":")
+			sb.AppendI64(id)
+			sb.Append("}")
+		}
+		.SetInterval(id, intervalMs) => {
+			sb.Append("{\"op\":\"setInterval\",\"id\":")
+			sb.AppendI64(id)
+			sb.Append(",\"intervalMs\":")
+			sb.AppendI64(intervalMs)
+			sb.Append("}")
+		}
+		.ClearInterval(id) => {
+			sb.Append("{\"op\":\"clearInterval\",\"id\":")
+			sb.AppendI64(id)
+			sb.Append("}")
+		}
+		.RequestAnimationFrame(id) => {
+			sb.Append("{\"op\":\"requestAnimationFrame\",\"id\":")
+			sb.AppendI64(id)
+			sb.Append("}")
+		}
+		.CancelAnimationFrame(id) => {
+			sb.Append("{\"op\":\"cancelAnimationFrame\",\"id\":")
+			sb.AppendI64(id)
+			sb.Append("}")
+		}
+	}
+}
+
+/// Encodes timer commands into a compact JSON array.
+pub fun EncodeTimerCommandsJson(cmds: List[TimerCommand]) -> String {
+	let sb = StringBuilder.New()
+	sb.AppendByte(b'[')
+	var i = 0
+	for i < cmds.Len() {
+		if i > 0 {
+			sb.AppendByte(b',')
+		}
+		WriteTimerCommandJson(sb, cmds[i])
+		i += 1
+	}
+	sb.AppendByte(b']')
+	sb.Build()
+}
+
+/// Allocates timer and animation frame handles and queues commands for the browser event loop.
+pub struct TimerScheduler {
+	nextId: I64
+	commands: List[TimerCommand]
+}
+
+def TimerScheduler {
+	/// Creates a new `TimerScheduler`.
+	pub fun New() -> TimerScheduler {
+		TimerScheduler{ nextId: 1; commands: [] }
+	}
+
+	/// Queues `setTimeout` and returns the allocated timer handle.
+
+	pub fun SetTimeout(var self, delayMs: I64) -> I64 {
+		let id = self.nextId
+		self.nextId += 1
+		self.commands.Push(.SetTimeout(id, delayMs))
+		id
+	}
+
+	/// Queues `clearTimeout` for `timerId`.
+
+	pub fun ClearTimeout(var self, timerId: I64) {
+		self.commands.Push(.ClearTimeout(timerId))
+	}
+
+	/// Queues `setInterval` and returns the allocated interval handle.
+
+	pub fun SetInterval(var self, intervalMs: I64) -> I64 {
+		let id = self.nextId
+		self.nextId += 1
+		self.commands.Push(.SetInterval(id, intervalMs))
+		id
+	}
+
+	/// Queues `clearInterval` for `timerId`.
+
+	pub fun ClearInterval(var self, timerId: I64) {
+		self.commands.Push(.ClearInterval(timerId))
+	}
+
+	/// Queues `requestAnimationFrame` and returns the allocated frame handle.
+
+	pub fun RequestAnimationFrame(var self) -> I64 {
+		let id = self.nextId
+		self.nextId += 1
+		self.commands.Push(.RequestAnimationFrame(id))
+		id
+	}
+
+	/// Queues `cancelAnimationFrame` for `frameId`.
+
+	pub fun CancelAnimationFrame(var self, frameId: I64) {
+		self.commands.Push(.CancelAnimationFrame(frameId))
+	}
+
+	/// Returns the number of queued timer commands.
+
+	pub fun CommandCount(self) -> I64 {
+		self.commands.Len()
+	}
+
+	/// Encodes queued timer commands to JSON without clearing the queue.
+
+	pub fun EncodeJson(self) -> String {
+		EncodeTimerCommandsJson(self.commands)
+	}
+
+	/// Encodes queued timer commands to JSON and clears the queue.
+
+	pub fun DrainJson(var self) -> String {
+		let json = EncodeTimerCommandsJson(self.commands)
+		self.commands.Clear()
+		json
+	}
+}
+
+/// Bundles DOM, Canvas2D, Audio, Storage, and Timer JSON command streams into a single host message.
+pub fun EncodeHostBatchJson(domJson: String, canvasJson: String, audioJson: String, storageJson: String, timerJson: String) -> String {
+	let sb = StringBuilder.New()
+	sb.Append("{\"dom\":")
+	sb.Append(if domJson.Len() > 0 { domJson } else { "[]" })
+	sb.Append(",\"canvas\":")
+	sb.Append(if canvasJson.Len() > 0 { canvasJson } else { "null" })
+	sb.Append(",\"audio\":")
+	sb.Append(if audioJson.Len() > 0 { audioJson } else { "null" })
+	sb.Append(",\"storage\":")
+	sb.Append(if storageJson.Len() > 0 { storageJson } else { "[]" })
+	sb.Append(",\"timers\":")
+	sb.Append(if timerJson.Len() > 0 { timerJson } else { "[]" })
+	sb.Append("}")
+	sb.Build()
+}

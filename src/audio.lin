@@ -1,0 +1,458 @@
+//! Pure-Lin WebAudio graph command protocol and PCM audio buffer helpers.
+
+import core.math
+
+/// Periodic waveform type for `AudioGraph.CreateOscillator` and PCM synthesis.
+pub enum OscillatorType {
+	Sine
+	Square
+	Sawtooth
+	Triangle
+}
+
+def OscillatorType {
+	/// Returns the WebAudio API `OscillatorType` string (`"sine"`, `"square"`, `"sawtooth"`, `"triangle"`).
+	pub fun ToString(self) -> String {
+		match self {
+			.Sine => "sine"
+			.Square => "square"
+			.Sawtooth => "sawtooth"
+			.Triangle => "triangle"
+		}
+	}
+}
+
+/// Filter topology for `AudioGraph.CreateBiquadFilter`.
+pub enum BiquadFilterType {
+	Lowpass
+	Highpass
+	Bandpass
+	Lowshelf
+	Highshelf
+	Peaking
+	Notch
+	Allpass
+}
+
+def BiquadFilterType {
+	/// Returns the WebAudio API `BiquadFilterType` string.
+	pub fun ToString(self) -> String {
+		match self {
+			.Lowpass => "lowpass"
+			.Highpass => "highpass"
+			.Bandpass => "bandpass"
+			.Lowshelf => "lowshelf"
+			.Highshelf => "highshelf"
+			.Peaking => "peaking"
+			.Notch => "notch"
+			.Allpass => "allpass"
+		}
+	}
+}
+
+/// Handle identifying a node in a browser `AudioContext` graph (`0` is `ctx.destination`).
+pub struct AudioNodeId {
+	pub id: I64
+}
+
+def AudioNodeId {
+	/// Returns the destination output node handle (`AudioNodeId{ id: 0 }`).
+	pub fun Destination() -> AudioNodeId {
+		AudioNodeId{ id: 0 }
+	}
+}
+
+/// Typed WebAudio command dispatched by `js/lin_web_api.mjs`.
+pub enum AudioCommand {
+	CreateOscillator(I64, OscillatorType, F64)
+	CreateGain(I64, F64)
+	CreateBiquadFilter(I64, BiquadFilterType, F64, F64, F64)
+	Connect(I64, I64)
+	Disconnect(I64, I64)
+	SetParam(I64, String, F64, F64)
+	Start(I64, F64)
+	Stop(I64, F64)
+	Resume
+	Suspend
+}
+
+fun WriteAudioCommandJson(sb: StringBuilder, cmd: AudioCommand) {
+	match cmd {
+		.CreateOscillator(nodeId, wave, frequency) => {
+			sb.Append("{\"op\":\"createOscillator\",\"id\":")
+			sb.AppendI64(nodeId)
+			sb.Append(",\"type\":")
+			AppendJsonString(sb, wave.ToString())
+			sb.Append(",\"frequency\":")
+			AppendJsonF64(sb, frequency)
+			sb.Append("}")
+		}
+		.CreateGain(nodeId, gain) => {
+			sb.Append("{\"op\":\"createGain\",\"id\":")
+			sb.AppendI64(nodeId)
+			sb.Append(",\"gain\":")
+			AppendJsonF64(sb, gain)
+			sb.Append("}")
+		}
+		.CreateBiquadFilter(nodeId, filterType, frequency, q, gain) => {
+			sb.Append("{\"op\":\"createBiquadFilter\",\"id\":")
+			sb.AppendI64(nodeId)
+			sb.Append(",\"type\":")
+			AppendJsonString(sb, filterType.ToString())
+			sb.Append(",\"frequency\":")
+			AppendJsonF64(sb, frequency)
+			sb.Append(",\"q\":")
+			AppendJsonF64(sb, q)
+			sb.Append(",\"gain\":")
+			AppendJsonF64(sb, gain)
+			sb.Append("}")
+		}
+		.Connect(fromId, toId) => {
+			sb.Append("{\"op\":\"connect\",\"from\":")
+			sb.AppendI64(fromId)
+			sb.Append(",\"to\":")
+			sb.AppendI64(toId)
+			sb.Append("}")
+		}
+		.Disconnect(fromId, toId) => {
+			sb.Append("{\"op\":\"disconnect\",\"from\":")
+			sb.AppendI64(fromId)
+			sb.Append(",\"to\":")
+			sb.AppendI64(toId)
+			sb.Append("}")
+		}
+		.SetParam(nodeId, param, value, atTime) => {
+			sb.Append("{\"op\":\"setParam\",\"id\":")
+			sb.AppendI64(nodeId)
+			sb.Append(",\"param\":")
+			AppendJsonString(sb, param)
+			sb.Append(",\"value\":")
+			AppendJsonF64(sb, value)
+			sb.Append(",\"atTime\":")
+			AppendJsonF64(sb, atTime)
+			sb.Append("}")
+		}
+		.Start(nodeId, whenSec) => {
+			sb.Append("{\"op\":\"start\",\"id\":")
+			sb.AppendI64(nodeId)
+			sb.Append(",\"when\":")
+			AppendJsonF64(sb, whenSec)
+			sb.Append("}")
+		}
+		.Stop(nodeId, whenSec) => {
+			sb.Append("{\"op\":\"stop\",\"id\":")
+			sb.AppendI64(nodeId)
+			sb.Append(",\"when\":")
+			AppendJsonF64(sb, whenSec)
+			sb.Append("}")
+		}
+		.Resume => sb.Append("{\"op\":\"resume\"}")
+		.Suspend => sb.Append("{\"op\":\"suspend\"}")
+	}
+}
+
+/// Encodes a list of `AudioCommand` items into a compact JSON array.
+pub fun EncodeAudioCommandsJson(cmds: List[AudioCommand]) -> String {
+	let sb = StringBuilder.New()
+	sb.AppendByte(b'[')
+	var i = 0
+	for i < cmds.Len() {
+		if i > 0 {
+			sb.AppendByte(b',')
+		}
+		WriteAudioCommandJson(sb, cmds[i])
+		i += 1
+	}
+	sb.AppendByte(b']')
+	sb.Build()
+}
+
+/// Declarative WebAudio node graph builder emitting command batches for the browser audio host.
+pub struct AudioGraph {
+	pub sampleRate: I64
+	nextNodeId: I64
+	commands: List[AudioCommand]
+}
+
+def AudioGraph {
+	/// Creates a new `AudioGraph` targeting `sampleRate` (e.g. `44100` or `48000`).
+	pub fun New(sampleRate: I64) -> AudioGraph {
+		AudioGraph{ sampleRate: sampleRate; nextNodeId: 1; commands: [] }
+	}
+
+	/// Returns the output destination node handle (`id = 0`).
+
+	pub fun Destination(self) -> AudioNodeId {
+		AudioNodeId.Destination()
+	}
+
+	/// Allocates an oscillator node and queues `CreateOscillator`.
+
+	pub fun CreateOscillator(var self, wave: OscillatorType, frequency: F64) -> AudioNodeId {
+		let id = self.nextNodeId
+		self.nextNodeId += 1
+		self.commands.Push(.CreateOscillator(id, wave, frequency))
+		AudioNodeId{ id: id }
+	}
+
+	/// Allocates a gain node and queues `CreateGain`.
+
+	pub fun CreateGain(var self, gain: F64) -> AudioNodeId {
+		let id = self.nextNodeId
+		self.nextNodeId += 1
+		self.commands.Push(.CreateGain(id, gain))
+		AudioNodeId{ id: id }
+	}
+
+	/// Allocates a biquad filter node and queues `CreateBiquadFilter`.
+
+	pub fun CreateBiquadFilter(var self, filterType: BiquadFilterType, frequency: F64, q: F64, gain: F64) -> AudioNodeId {
+		let id = self.nextNodeId
+		self.nextNodeId += 1
+		self.commands.Push(.CreateBiquadFilter(id, filterType, frequency, q, gain))
+		AudioNodeId{ id: id }
+	}
+
+	/// Connects output of `from` to input of `to`.
+
+	pub fun Connect(var self, from: AudioNodeId, to: AudioNodeId) {
+		self.commands.Push(.Connect(from.id, to.id))
+	}
+
+	/// Disconnects `from` from `to`.
+
+	pub fun Disconnect(var self, from: AudioNodeId, to: AudioNodeId) {
+		self.commands.Push(.Disconnect(from.id, to.id))
+	}
+
+	/// Schedules a parameter value update (`"frequency"`, `"gain"`, `"Q"`, `"detune"`) at `atTime` seconds.
+
+	pub fun SetParam(var self, node: AudioNodeId, param: String, value: F64, atTime: F64) {
+		self.commands.Push(.SetParam(node.id, param, value, atTime))
+	}
+
+	/// Starts a source node (e.g. oscillator) at `whenSec` seconds.
+
+	pub fun Start(var self, node: AudioNodeId, whenSec: F64) {
+		self.commands.Push(.Start(node.id, whenSec))
+	}
+
+	/// Stops a source node at `whenSec` seconds.
+
+	pub fun Stop(var self, node: AudioNodeId, whenSec: F64) {
+		self.commands.Push(.Stop(node.id, whenSec))
+	}
+
+	/// Resumes the browser `AudioContext`.
+
+	pub fun Resume(var self) {
+		self.commands.Push(.Resume)
+	}
+
+	/// Suspends the browser `AudioContext`.
+
+	pub fun Suspend(var self) {
+		self.commands.Push(.Suspend)
+	}
+
+	/// Returns the number of queued audio commands.
+
+	pub fun CommandCount(self) -> I64 {
+		self.commands.Len()
+	}
+
+	/// Returns a copy of queued audio commands.
+
+	pub fun Commands(self) -> List[AudioCommand] {
+		var out: List[AudioCommand] = []
+		var i = 0
+		for i < self.commands.Len() {
+			out.Push(self.commands[i])
+			i += 1
+		}
+		out
+	}
+
+	/// Clears all queued audio commands.
+
+	pub fun Clear(var self) {
+		self.commands.Clear()
+	}
+
+	/// Encodes the graph envelope `{ "sampleRate", "commands": [...] }` as JSON.
+
+	pub fun EncodeJson(self) -> String {
+		let sb = StringBuilder.New()
+		sb.Append("{\"sampleRate\":")
+		sb.AppendI64(self.sampleRate)
+		sb.Append(",\"commands\":")
+		sb.Append(EncodeAudioCommandsJson(self.commands))
+		sb.Append("}")
+		sb.Build()
+	}
+
+	/// Encodes queued commands to JSON and clears the queue.
+
+	pub fun DrainJson(var self) -> String {
+		let json = self.EncodeJson()
+		self.commands.Clear()
+		json
+	}
+}
+
+// --- Pure-Lin PCM Buffer Helpers ---
+
+/// Interleaved floating-point PCM audio buffer (`[-1.0, 1.0]`) for offline DSP and WebAudio synthesis.
+pub struct PcmBuffer {
+	pub sampleRate: I64
+	pub channels: I64
+	pub samples: List[F64]
+}
+
+def PcmBuffer {
+	/// Creates a silent `PcmBuffer` with `frames * channels` zeroed samples.
+	pub fun New(sampleRate: I64, channels: I64, frames: I64) -> PcmBuffer {
+		var samples: List[F64] = []
+		let total = frames * channels
+		var i = 0
+		for i < total {
+			samples.Push(0.0)
+			i += 1
+		}
+		PcmBuffer{ sampleRate: sampleRate; channels: channels; samples: samples }
+	}
+
+	/// Generates a mono periodic waveform (`Sine`, `Square`, `Sawtooth`, `Triangle`).
+
+	pub fun GenerateWave(wave: OscillatorType, freqHz: F64, sampleRate: I64, numSamples: I64, amplitude: F64) -> PcmBuffer {
+		var samples: List[F64] = []
+		let sr = if sampleRate > 0 { sampleRate as F64 } else { 44100.0 }
+		var i = 0
+		for i < numSamples {
+			let t = i as F64 / sr
+			let cycles = freqHz * t
+			let phase = cycles - math.Floor(cycles)
+			let raw = match wave {
+				.Sine => math.Sin(phase * math.TAU)
+				.Square => if phase < 0.5 { 1.0 } else { -1.0 }
+				.Sawtooth => 2.0 * phase - 1.0
+				.Triangle => {
+					if phase < 0.25 {
+						4.0 * phase
+					} else if phase < 0.75 {
+						2.0 - 4.0 * phase
+					} else {
+						4.0 * phase - 4.0
+					}
+				}
+			}
+			samples.Push(raw * amplitude)
+			i += 1
+		}
+		PcmBuffer{ sampleRate: sampleRate; channels: 1; samples: samples }
+	}
+
+	/// Returns the number of sample frames (`samples.Len() / channels`).
+
+	pub fun FrameCount(self) -> I64 {
+		if self.channels <= 0 { return 0 }
+		self.samples.Len() / self.channels
+	}
+
+	/// Mixes `self` and `other` sample-by-sample, clamping output to `[-1.0, 1.0]`.
+
+	pub fun Mix(self, other: PcmBuffer) -> PcmBuffer {
+		let maxLen = if self.samples.Len() > other.samples.Len() { self.samples.Len() } else { other.samples.Len() }
+		var out: List[F64] = []
+		var i = 0
+		for i < maxLen {
+			let a = if i < self.samples.Len() { self.samples[i] } else { 0.0 }
+			let b = if i < other.samples.Len() { other.samples[i] } else { 0.0 }
+			out.Push(math.Clamp(a + b, -1.0, 1.0))
+			i += 1
+		}
+		PcmBuffer{ sampleRate: self.sampleRate; channels: self.channels; samples: out }
+	}
+
+	/// Scales all samples in place by `gain`.
+
+	pub fun ApplyGain(var self, gain: F64) {
+		var i = 0
+		for i < self.samples.Len() {
+			self.samples.Set(i, self.samples[i] * gain)
+			i += 1
+		}
+	}
+
+	/// Returns the peak absolute sample amplitude in the buffer.
+
+	pub fun PeakAmplitude(self) -> F64 {
+		var peak = 0.0
+		var i = 0
+		for i < self.samples.Len() {
+			let a = math.Abs(self.samples[i])
+			if a > peak {
+				peak = a
+			}
+			i += 1
+		}
+		peak
+	}
+
+	/// Returns the root-mean-square (RMS) amplitude of the buffer.
+
+	pub fun Rms(self) -> F64 {
+		if self.samples.Len() == 0 { return 0.0 }
+		var sumSq = 0.0
+		var i = 0
+		for i < self.samples.Len() {
+			let v = self.samples[i]
+			sumSq += v * v
+			i += 1
+		}
+		math.Sqrt(sumSq / self.samples.Len() as F64)
+	}
+
+	/// Quantizes floating-point samples into signed 16-bit little-endian PCM bytes.
+
+	pub fun ToInt16LeBytes(self) -> List[U8] {
+		var out: List[U8] = []
+		var i = 0
+		for i < self.samples.Len() {
+			let clamped = math.Clamp(self.samples[i], -1.0, 1.0)
+			var q = (clamped * 32767.0) as I64
+			if q > 32767 {
+				q = 32767
+			}
+			if q < -32768 {
+				q = -32768
+			}
+			let u = q & 0xFFFF
+			out.Push((u & 0xFF) as U8)
+			out.Push((u >> 8 & 0xFF) as U8)
+			i += 1
+		}
+		out
+	}
+
+	/// Decodes signed 16-bit little-endian PCM bytes back into a `PcmBuffer`.
+
+	pub fun FromInt16LeBytes(sampleRate: I64, channels: I64, bytes: List[U8]) -> PcmBuffer ! String {
+		if bytes.Len() % 2 != 0 {
+			return .Err("web-api: odd byte length for Int16 PCM buffer")
+		}
+		var samples: List[F64] = []
+		var i = 0
+		for i < bytes.Len() {
+			let lo = bytes[i] as I64
+			let hi = bytes[i + 1] as I64
+			var raw = lo | hi << 8
+			if raw >= 32768 {
+				raw -= 65536
+			}
+			samples.Push(raw as F64 / 32767.0)
+			i += 2
+		}
+		.Ok(PcmBuffer{ sampleRate: sampleRate; channels: channels; samples: samples })
+	}
+}

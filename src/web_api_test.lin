@@ -1,0 +1,307 @@
+@file:When(BuildTarget.IS_TEST)
+
+import core.math
+import std.testing
+
+fun Contains(s: String, sub: String) -> Bool {
+	if sub.Len() == 0 { return true }
+	if sub.Len() > s.Len() { return false }
+	var i = 0
+	for i <= s.Len() - sub.Len() {
+		if s.Slice(i, i + sub.Len()) == sub { return true }
+		i += 1
+	}
+	false
+}
+
+@Test
+fun TestDomDocumentAndMockHostLifecycle(t: ^testing.Test) {
+	var doc = DomDocument.New()
+	let root = doc.Root()
+	let card = doc.CreateElement("section")
+	doc.SetAttr(card, "class", "card")
+	doc.SetAttr(card, "data-temp", "1")
+	doc.RemoveAttr(card, "data-temp")
+	doc.SetStyle(card, "color", "navy")
+	doc.SetStyle(card, "padding", "8px")
+
+	let heading = doc.CreateElement("h1")
+	let txt = doc.CreateText("Hello, Lin Web!")
+	doc.AppendChild(heading, txt)
+	doc.AppendChild(card, heading)
+
+	let input = doc.CreateElement("input")
+	doc.SetAttr(input, "type", "text")
+	doc.SetProperty(input, "value", "initial")
+	doc.AppendChild(card, input)
+
+	let btn = doc.CreateElement("button")
+	doc.SetText(btn, "Click me")
+	let clickId = doc.AddEventListener(btn, "click")
+	let cardClickId = doc.AddEventListener(card, "click")
+	doc.AppendChild(card, btn)
+	doc.AppendChild(root, card)
+
+	let json = doc.EncodeJson()
+	t.Assert(Contains(json, "\"op\":\"createElement\""))
+	t.Assert(Contains(json, "\"op\":\"addEventListener\""))
+	t.Assert(Contains(json, "\"op\":\"setProperty\""))
+	t.Assert(doc.CommandCount() > 10)
+
+	var host = MockDomHost.New()
+	match host.ApplyDocument(var doc) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail(e)
+	}
+	t.Equal(doc.CommandCount(), 0)
+
+	t.Assert(host.GetAttr(card, "class") == .Some("card"))
+	t.Assert(host.GetAttr(card, "data-temp") == .None)
+	t.Assert(host.GetStyle(card, "color") == .Some("navy"))
+	t.Assert(host.GetProperty(input, "value") == .Some("initial"))
+	t.Equal(host.TextContent(root), "Hello, Lin Web!Click me")
+
+	let html = host.ToHtml(card)
+	t.Assert(Contains(html, "<section class=\"card\" style=\"color: navy; padding: 8px\">"))
+	t.Assert(Contains(html, "<h1>Hello, Lin Web!</h1>"))
+	t.Assert(Contains(html, "<button>Click me</button>"))
+
+	// Event dispatch bubbles from button -> card
+	let fired = host.DispatchEvent(btn, "click", "ok")
+	t.Equal(fired.Len(), 2)
+	t.Equal(fired[0].listenerId, clickId)
+	t.Equal(fired[1].listenerId, cardClickId)
+	t.Equal(fired[0].payload, "ok")
+
+	// ReplaceChild & RemoveChild & RemoveEventListener
+	let span = doc.CreateElement("span")
+	doc.SetText(span, "Replaced")
+	doc.ReplaceChild(card, btn, span)
+	doc.RemoveChild(card, input)
+	doc.RemoveEventListener(card, "click", cardClickId)
+	match host.ApplyDocument(var doc) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail(e)
+	}
+	t.Equal(host.Children(card).Len(), 2)
+	t.Equal(host.TextContent(card), "Hello, Lin Web!Replaced")
+	t.Equal(host.Listeners(card, "click").Len(), 0)
+}
+
+@Test
+fun TestCanvas2DRecordingJsonAndBinary(t: ^testing.Test) {
+	var canvas = Canvas2D.New("stage", 640, 480)
+	canvas.ClearRect(0.0, 0.0, 640.0, 480.0)
+	canvas.Save()
+	canvas.Translate(32.0, 16.0)
+	canvas.Rotate(0.5)
+	canvas.Scale(2.0, 2.0)
+	canvas.SetFillStyle("#1e90ff")
+	canvas.FillRect(10.0, 20.0, 100.0, 50.0)
+	canvas.SetStrokeStyle("#ffffff")
+	canvas.SetLineWidth(2.5)
+	canvas.StrokeRect(10.0, 20.0, 100.0, 50.0)
+	canvas.BeginPath()
+	canvas.MoveTo(0.0, 0.0)
+	canvas.LineTo(50.0, 50.0)
+	canvas.Arc(25.0, 25.0, 12.0, 0.0, math.TAU, false)
+	canvas.ClosePath()
+	canvas.Fill()
+	canvas.Stroke()
+	canvas.SetFont("16px monospace")
+	canvas.FillText("Lin Canvas", 8.0, 24.0)
+	let pixel: List[U8] = [255, 0, 128, 255]
+	canvas.PutImageData(4, 8, 1, 1, pixel)
+	canvas.Restore()
+
+	t.Equal(canvas.CommandCount(), 21)
+
+	let bin = canvas.EncodeBinary()
+	t.Assert(bin.Len() > 20)
+	t.Equal(bin[0] as I64, b'L' as I64)
+	t.Equal(bin[1] as I64, b'C' as I64)
+	t.Equal(bin[2] as I64, b'2' as I64)
+	t.Equal(bin[3] as I64, b'D' as I64)
+	t.Equal(bin[4] as I64, 1)
+
+	let json = canvas.DrainJson()
+	t.Equal(canvas.CommandCount(), 0)
+	t.Assert(Contains(json, "\"canvasId\":\"stage\""))
+	t.Assert(Contains(json, "\"width\":640"))
+	t.Assert(Contains(json, "\"op\":\"clearRect\""))
+	t.Assert(Contains(json, "\"op\":\"arc\""))
+	t.Assert(Contains(json, "\"op\":\"fillText\",\"text\":\"Lin Canvas\""))
+	t.Assert(Contains(json, "\"op\":\"putImageData\""))
+	t.Assert(Contains(json, "\"rgbaBase64\":\"/wCA/w==\""))
+}
+
+@Test
+fun TestFetchRequestAndResponseRoundTrips(t: ^testing.Test) {
+	let req = FetchRequest.PostJson("https://api.linlang.dev/v1/items?q=a&b=1", "{\"name\":\"lin\"}").WithHeader("X-Token", "secret-123").WithHeader("x-token", "secret-456").WithCredentials(.Include).WithTimeoutMs(5000)
+
+	t.Assert(req.Header("content-type") == .Some("application/json"))
+	t.Assert(req.Header("X-TOKEN") == .Some("secret-456"))
+
+	// JSON round-trip
+	let reqJson = req.EncodeJson()
+	let reqDecoded = match FetchRequest.DecodeJson(reqJson) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail(e)
+			FetchRequest.Get("")
+		}
+	}
+	t.Equal(reqDecoded.url, req.url)
+	t.Equal(reqDecoded.method.ToString(), "POST")
+	t.Equal(reqDecoded.credentials.ToString(), "include")
+	t.Equal(reqDecoded.timeoutMs, 5000)
+	t.Equal(BytesToString(reqDecoded.body), "{\"name\":\"lin\"}")
+	t.Assert(reqDecoded.Header("x-token") == .Some("secret-456"))
+
+	// Binary round-trip with non-UTF-8 bytes
+	let binBody: List[U8] = [0, 1, 127, 128, 254, 255]
+	let binReq = FetchRequest.New(.Put, "https://example.org/upload").WithHeader("Accept", "application/octet-stream").WithBodyBytes(binBody).WithCredentials(.Omit).WithTimeoutMs(1234)
+	let encodedReq = binReq.EncodeBinary()
+	let decBinReq = match FetchRequest.DecodeBinary(encodedReq) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail(e)
+			FetchRequest.Get("")
+		}
+	}
+	t.Equal(decBinReq.method.ToString(), "PUT")
+	t.Equal(decBinReq.credentials.ToString(), "omit")
+	t.Equal(decBinReq.timeoutMs, 1234)
+	t.Equal(decBinReq.body.Len(), 6)
+	t.Equal(decBinReq.body[3] as I64, 128)
+	t.Equal(decBinReq.body[5] as I64, 255)
+
+	// FetchResponse JSON & Binary round-trip
+	let respHeaders: List[HttpHeader] = [HttpHeader{ name: "Content-Type"; value: "text/plain; charset=utf-8" }, HttpHeader{ name: "X-Request-Id"; value: "req-99" }]
+	let resp = FetchResponse.New(201, "Created", respHeaders, StringToBytes("hello \"world\"\nline2"))
+	t.Assert(resp.ok)
+	t.Equal(resp.Text(), "hello \"world\"\nline2")
+	t.Equal(resp.Bytes().Len(), 19)
+	t.Assert(resp.Header("x-request-id") == .Some("req-99"))
+
+	let respJson = resp.EncodeJson()
+	let respFromJson = match FetchResponse.DecodeJson(respJson) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail(e)
+			FetchResponse.New(0, "", [], [])
+		}
+	}
+	t.Equal(respFromJson.status, 201)
+	t.Equal(respFromJson.statusText, "Created")
+	t.Assert(respFromJson.ok)
+	t.Equal(respFromJson.Text(), "hello \"world\"\nline2")
+	t.Assert(respFromJson.Header("CONTENT-TYPE") == .Some("text/plain; charset=utf-8"))
+
+	let respBin = resp.EncodeBinary()
+	let respFromBin = match FetchResponse.DecodeBinary(respBin) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail(e)
+			FetchResponse.New(0, "", [], [])
+		}
+	}
+	t.Equal(respFromBin.status, 201)
+	t.Equal(respFromBin.Text(), "hello \"world\"\nline2")
+
+	// Non-2xx status sets ok = false
+	let errResp = FetchResponse.New(404, "Not Found", [], StringToBytes("missing"))
+	t.Assert(!errResp.ok)
+}
+
+@Test
+fun TestWebAudioGraphAndPcmSynthesis(t: ^testing.Test) {
+	var graph = AudioGraph.New(48000)
+	let osc = graph.CreateOscillator(.Sawtooth, 440.0)
+	let filter = graph.CreateBiquadFilter(.Lowpass, 1200.0, 1.5, 0.0)
+	let gain = graph.CreateGain(0.25)
+	graph.Connect(osc, filter)
+	graph.Connect(filter, gain)
+	graph.Connect(gain, graph.Destination())
+	graph.SetParam(osc, "frequency", 880.0, 0.5)
+	graph.Resume()
+	graph.Start(osc, 0.0)
+	graph.Stop(osc, 1.0)
+	graph.Suspend()
+
+	t.Equal(graph.CommandCount(), 11)
+	let json = graph.DrainJson()
+	t.Equal(graph.CommandCount(), 0)
+	t.Assert(Contains(json, "\"sampleRate\":48000"))
+	t.Assert(Contains(json, "\"op\":\"createOscillator\""))
+	t.Assert(Contains(json, "\"type\":\"sawtooth\""))
+	t.Assert(Contains(json, "\"op\":\"createBiquadFilter\""))
+	t.Assert(Contains(json, "\"op\":\"setParam\",\"id\":1,\"param\":\"frequency\""))
+	t.Assert(Contains(json, "\"op\":\"resume\""))
+	t.Assert(Contains(json, "\"op\":\"suspend\""))
+
+	// PCM synthesis + mix + Int16 round-trip
+	let sine = PcmBuffer.GenerateWave(.Sine, 440.0, 44100, 100, 0.5)
+	let sq = PcmBuffer.GenerateWave(.Square, 440.0, 44100, 100, 0.25)
+	let tri = PcmBuffer.GenerateWave(.Triangle, 440.0, 44100, 100, 0.5)
+	let saw = PcmBuffer.GenerateWave(.Sawtooth, 440.0, 44100, 100, 0.5)
+	t.Equal(sine.FrameCount(), 100)
+	t.Assert(sine.PeakAmplitude() <= 0.5001)
+	t.Assert(sq.PeakAmplitude() >= 0.249)
+	t.Assert(tri.Rms() > 0.1)
+	t.Assert(saw.Rms() > 0.1)
+
+	var mixed = sine.Mix(sq)
+	t.Assert(mixed.PeakAmplitude() <= 1.0)
+	mixed.ApplyGain(0.5)
+	t.Assert(mixed.PeakAmplitude() <= 0.5001)
+
+	let pcmBytes = mixed.ToInt16LeBytes()
+	t.Equal(pcmBytes.Len(), 200)
+	let decoded = match PcmBuffer.FromInt16LeBytes(44100, 1, pcmBytes) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail(e)
+			PcmBuffer.New(44100, 1, 0)
+		}
+	}
+	t.Equal(decoded.samples.Len(), 100)
+	var i = 0
+	for i < decoded.samples.Len() {
+		let diff = math.Abs(decoded.samples[i] - mixed.samples[i])
+		t.Assert(diff < 0.001)
+		i += 1
+	}
+}
+
+@Test
+fun TestStorageTimersAndHostBatch(t: ^testing.Test) {
+	var storage = WebStorage.New(.Local)
+	storage.SetItem("theme", "dark")
+	storage.SetItem("lang", "zh-CN")
+	t.Assert(storage.GetItem("theme") == .Some("dark"))
+	t.Equal(storage.Len(), 2)
+	storage.RemoveItem("lang")
+	t.Assert(storage.GetItem("lang") == .None)
+	let storageJson = storage.DrainJson()
+	t.Assert(Contains(storageJson, "\"op\":\"setItem\",\"area\":\"local\""))
+	t.Assert(Contains(storageJson, "\"op\":\"removeItem\""))
+
+	var timers = TimerScheduler.New()
+	let t1 = timers.SetTimeout(16)
+	let t2 = timers.SetInterval(1000)
+	let f1 = timers.RequestAnimationFrame()
+	timers.ClearTimeout(t1)
+	timers.ClearInterval(t2)
+	timers.CancelAnimationFrame(f1)
+	t.Equal(timers.CommandCount(), 6)
+	let timerJson = timers.DrainJson()
+	t.Assert(Contains(timerJson, "\"op\":\"setTimeout\""))
+	t.Assert(Contains(timerJson, "\"op\":\"requestAnimationFrame\""))
+	t.Assert(Contains(timerJson, "\"op\":\"cancelAnimationFrame\""))
+
+	let batch = EncodeHostBatchJson("[]", "null", "null", storageJson, timerJson)
+	t.Assert(Contains(batch, "\"dom\":[]"))
+	t.Assert(Contains(batch, "\"storage\":["))
+	t.Assert(Contains(batch, "\"timers\":["))
+}

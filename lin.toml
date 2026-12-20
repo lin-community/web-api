@@ -1,0 +1,10 @@
+[package]
+name = "web-api"
+version = "0.1.0"
+lin = ">=0.18.0"
+entry = "src"
+description = "Pure-Lin browser Web APIs command protocol & JS/WASM host bridge for DOM, Canvas 2D, Fetch, WebAudio, Storage, and Timers."
+description_zh = "纯 Lin 实现的浏览器 Web API 命令协议与 JS/WASM 宿主桥接库，覆盖 DOM、Canvas 2D、Fetch、WebAudio、Storage 与定时器。"
+license = "Apache-2.0"
+
+[dependencies]

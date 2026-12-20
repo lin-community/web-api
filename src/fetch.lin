@@ -1,0 +1,733 @@
+//! Pure-Lin browser Fetch API request/response model and JSON/binary wire codecs.
+
+/// Standard HTTP request method for `FetchRequest`.
+pub enum HttpMethod {
+	Get
+	Post
+	Put
+	Patch
+	Delete
+	Head
+	Options
+}
+
+def HttpMethod {
+	/// Returns the uppercase HTTP method token (e.g. `"GET"`, `"POST"`).
+	pub fun ToString(self) -> String {
+		match self {
+			.Get => "GET"
+			.Post => "POST"
+			.Put => "PUT"
+			.Patch => "PATCH"
+			.Delete => "DELETE"
+			.Head => "HEAD"
+			.Options => "OPTIONS"
+		}
+	}
+
+	/// Parses an HTTP method string (case-insensitive).
+
+	pub fun Parse(s: String) -> HttpMethod ! String {
+		let lower = AsciiLower(s)
+		if lower == "get" { return .Ok(.Get) }
+		if lower == "post" { return .Ok(.Post) }
+		if lower == "put" { return .Ok(.Put) }
+		if lower == "patch" { return .Ok(.Patch) }
+		if lower == "delete" { return .Ok(.Delete) }
+		if lower == "head" { return .Ok(.Head) }
+		if lower == "options" { return .Ok(.Options) }
+		.Err("web-api: unknown HTTP method")
+	}
+}
+
+/// Fetch API credentials mode (`omit`, `same-origin`, `include`).
+pub enum CredentialsMode {
+	Omit
+	SameOrigin
+	Include
+}
+
+def CredentialsMode {
+	/// Returns the Fetch specification string for this credentials mode.
+	pub fun ToString(self) -> String {
+		match self {
+			.Omit => "omit"
+			.SameOrigin => "same-origin"
+			.Include => "include"
+		}
+	}
+
+	/// Parses a Fetch credentials mode string.
+
+	pub fun Parse(s: String) -> CredentialsMode ! String {
+		let lower = AsciiLower(s)
+		if lower == "omit" { return .Ok(.Omit) }
+		if lower == "same-origin" { return .Ok(.SameOrigin) }
+		if lower == "include" { return .Ok(.Include) }
+		.Err("web-api: unknown credentials mode")
+	}
+}
+
+/// An HTTP header name-value pair.
+pub struct HttpHeader {
+	pub name: String
+	pub value: String
+}
+
+/// Serializable HTTP request passed across the JS `fetch()` host bridge.
+pub struct FetchRequest {
+	pub url: String
+	pub method: HttpMethod
+	pub headers: List[HttpHeader]
+	pub body: List[U8]
+	pub credentials: CredentialsMode
+	pub timeoutMs: I64
+}
+
+def FetchRequest {
+	/// Creates a `FetchRequest` with default `same-origin` credentials and `30000` ms timeout.
+	pub fun New(method: HttpMethod, url: String) -> FetchRequest {
+		FetchRequest{
+			url: url
+			method: method
+			headers: []
+			body: []
+			credentials: .SameOrigin
+			timeoutMs: 30000
+		}
+	}
+
+	/// Creates a `GET` request for `url`.
+
+	pub fun Get(url: String) -> FetchRequest {
+		FetchRequest.New(.Get, url)
+	}
+
+	/// Creates a `POST` request with a UTF-8 string body.
+
+	pub fun Post(url: String, bodyText: String) -> FetchRequest {
+		var req = FetchRequest.New(.Post, url)
+		req.body = StringToBytes(bodyText)
+		req
+	}
+
+	/// Creates a `POST` request with `Content-Type: application/json` and a JSON string body.
+
+	pub fun PostJson(url: String, jsonBody: String) -> FetchRequest {
+		var req = FetchRequest.Post(url, jsonBody)
+		req.headers.Push(HttpHeader{ name: "Content-Type"; value: "application/json" })
+		req
+	}
+
+	/// Appends or replaces an HTTP header on the request and returns the updated request.
+
+	pub fun WithHeader(self, name: String, value: String) -> FetchRequest {
+		var next = self
+		let target = AsciiLower(name)
+		var i = 0
+		for i < next.headers.Len() {
+			if AsciiLower(next.headers[i].name) == target {
+				next.headers.Set(i, HttpHeader{ name: name; value: value })
+				return next
+			}
+			i += 1
+		}
+		next.headers.Push(HttpHeader{ name: name; value: value })
+		next
+	}
+
+	/// Sets the raw binary request body.
+
+	pub fun WithBodyBytes(self, body: List[U8]) -> FetchRequest {
+		var next = self
+		next.body = body
+		next
+	}
+
+	/// Sets the request body from a UTF-8 string.
+
+	pub fun WithBodyText(self, text: String) -> FetchRequest {
+		var next = self
+		next.body = StringToBytes(text)
+		next
+	}
+
+	/// Sets the Fetch credentials policy (`omit`, `same-origin`, `include`).
+
+	pub fun WithCredentials(self, mode: CredentialsMode) -> FetchRequest {
+		var next = self
+		next.credentials = mode
+		next
+	}
+
+	/// Sets the request timeout in milliseconds (`0` disables timeout).
+
+	pub fun WithTimeoutMs(self, timeoutMs: I64) -> FetchRequest {
+		var next = self
+		next.timeoutMs = timeoutMs
+		next
+	}
+
+	/// Looks up a header value by case-insensitive name.
+
+	pub fun Header(self, name: String) -> ?String {
+		let target = AsciiLower(name)
+		var i = 0
+		for i < self.headers.Len() {
+			if AsciiLower(self.headers[i].name) == target {
+				return .Some(self.headers[i].value)
+			}
+			i += 1
+		}
+		.None
+	}
+
+	/// Serializes this request into JSON for the JS `fetch()` bridge.
+
+	pub fun EncodeJson(self) -> String {
+		let sb = StringBuilder.New()
+		sb.Append("{\"url\":")
+		AppendJsonString(sb, self.url)
+		sb.Append(",\"method\":")
+		AppendJsonString(sb, self.method.ToString())
+		sb.Append(",\"headers\":[")
+		var i = 0
+		for i < self.headers.Len() {
+			if i > 0 {
+				sb.AppendByte(b',')
+			}
+			sb.Append("{\"name\":")
+			AppendJsonString(sb, self.headers[i].name)
+			sb.Append(",\"value\":")
+			AppendJsonString(sb, self.headers[i].value)
+			sb.Append("}")
+			i += 1
+		}
+		sb.Append("],\"bodyBase64\":")
+		AppendJsonString(sb, Base64EncodeBytes(self.body))
+		sb.Append(",\"credentials\":")
+		AppendJsonString(sb, self.credentials.ToString())
+		sb.Append(",\"timeoutMs\":")
+		sb.AppendI64(self.timeoutMs)
+		sb.Append("}")
+		sb.Build()
+	}
+
+	/// Decodes a `FetchRequest` from JSON produced by `EncodeJson()` or the JS bridge.
+
+	pub fun DecodeJson(raw: String) -> FetchRequest ! String {
+		let root = match ParseWireJson(raw) {
+			.Ok(v) => *v
+			.Err(e) => return .Err(e)
+		}
+		let urlVal = match WireObjGet(root, "url") {
+			.Some(v) => v
+			.None => return .Err("web-api: FetchRequest missing 'url'")
+		}
+		let url = match WireAsString(*urlVal) {
+			.Some(s) => s
+			.None => return .Err("web-api: FetchRequest 'url' must be string")
+		}
+		var method = HttpMethod.Get
+		match WireObjGet(root, "method") {
+			.Some(mv) => {
+				match WireAsString(*mv) {
+					.Some(ms) => {
+						method = match HttpMethod.Parse(ms) {
+							.Ok(m) => m
+							.Err(e) => return .Err(e)
+						}
+					}
+					.None => return .Err("web-api: FetchRequest 'method' must be string")
+				}
+			}
+			.None => {}
+		}
+		var headers: List[HttpHeader] = []
+		match WireObjGet(root, "headers") {
+			.Some(hv) => {
+				match *hv {
+					.Arr(items) => {
+						var i = 0
+						for i < items.Len() {
+							let item = *items[i]
+							let hn = match WireObjGet(item, "name") {
+								.Some(v) => match WireAsString(*v) {
+									.Some(s) => s
+									.None => ""
+								}
+								.None => ""
+							}
+							let val = match WireObjGet(item, "value") {
+								.Some(v) => match WireAsString(*v) {
+									.Some(s) => s
+									.None => ""
+								}
+								.None => ""
+							}
+							if hn.Len() > 0 {
+								headers.Push(HttpHeader{ name: hn; value: val })
+							}
+							i += 1
+						}
+					}
+					_ => {}
+				}
+			}
+			.None => {}
+		}
+		var body: List[U8] = []
+		match WireObjGet(root, "bodyBase64") {
+			.Some(bv) => {
+				match WireAsString(*bv) {
+					.Some(b64) => {
+						body = match Base64DecodeBytes(b64) {
+							.Ok(bs) => bs
+							.Err(e) => return .Err(e)
+						}
+					}
+					.None => {}
+				}
+			}
+			.None => {
+				match WireObjGet(root, "body") {
+					.Some(bv2) => {
+						match WireAsString(*bv2) {
+							.Some(txt) => {
+								body = StringToBytes(txt)
+							}
+							.None => {}
+						}
+					}
+					.None => {}
+				}
+			}
+		}
+		var creds = CredentialsMode.SameOrigin
+		match WireObjGet(root, "credentials") {
+			.Some(cv) => {
+				match WireAsString(*cv) {
+					.Some(cs) => {
+						creds = match CredentialsMode.Parse(cs) {
+							.Ok(c) => c
+							.Err(e) => return .Err(e)
+						}
+					}
+					.None => {}
+				}
+			}
+			.None => {}
+		}
+		var timeoutMs: I64 = 30000
+		match WireObjGet(root, "timeoutMs") {
+			.Some(tv) => {
+				match WireAsI64(*tv) {
+					.Some(n) => {
+						timeoutMs = n
+					}
+					.None => {}
+				}
+			}
+			.None => {}
+		}
+		.Ok(FetchRequest{
+			url: url
+			method: method
+			headers: headers
+			body: body
+			credentials: creds
+			timeoutMs: timeoutMs
+		})
+	}
+
+	/// Encodes this `FetchRequest` into a compact binary frame (`magic="LFRQ"`, version=1).
+
+	pub fun EncodeBinary(self) -> List[U8] {
+		var w = BinWriter.New()
+		w.WriteU8(b'L')
+		w.WriteU8(b'F')
+		w.WriteU8(b'R')
+		w.WriteU8(b'Q')
+		w.WriteU8(1)
+		w.WriteString(self.method.ToString())
+		w.WriteString(self.url)
+		w.WriteString(self.credentials.ToString())
+		w.WriteI64Le(self.timeoutMs)
+		w.WriteU32Le(self.headers.Len())
+		var i = 0
+		for i < self.headers.Len() {
+			w.WriteString(self.headers[i].name)
+			w.WriteString(self.headers[i].value)
+			i += 1
+		}
+		w.WriteBytes(self.body)
+		w.buf
+	}
+
+	/// Decodes a `FetchRequest` from binary bytes produced by `EncodeBinary()`.
+
+	pub fun DecodeBinary(data: List[U8]) -> FetchRequest ! String {
+		var r = BinReader.New(data)
+		let m0 = match r.ReadU8() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		let m1 = match r.ReadU8() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		let m2 = match r.ReadU8() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		let m3 = match r.ReadU8() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		let ver = match r.ReadU8() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		if m0 != b'L' || m1 != b'F' || m2 != b'R' || m3 != b'Q' || ver != 1 {
+			return .Err("web-api: invalid FetchRequest binary header")
+		}
+		let methodStr = match r.ReadString() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		let method = match HttpMethod.Parse(methodStr) {
+			.Ok(m) => m
+			.Err(e) => return .Err(e)
+		}
+		let url = match r.ReadString() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		let credsStr = match r.ReadString() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		let creds = match CredentialsMode.Parse(credsStr) {
+			.Ok(c) => c
+			.Err(e) => return .Err(e)
+		}
+		let timeoutMs = match r.ReadI64Le() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		let hCount = match r.ReadU32Le() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		var headers: List[HttpHeader] = []
+		var i = 0
+		for i < hCount {
+			let hn = match r.ReadString() {
+				.Ok(v) => v
+				.Err(e) => return .Err(e)
+			}
+			let hv = match r.ReadString() {
+				.Ok(v) => v
+				.Err(e) => return .Err(e)
+			}
+			headers.Push(HttpHeader{ name: hn; value: hv })
+			i += 1
+		}
+		let body = match r.ReadBytes() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		.Ok(FetchRequest{
+			url: url
+			method: method
+			headers: headers
+			body: body
+			credentials: creds
+			timeoutMs: timeoutMs
+		})
+	}
+}
+
+/// Serializable HTTP response returned from the JS `fetch()` host bridge.
+pub struct FetchResponse {
+	pub status: I64
+	pub statusText: String
+	pub ok: Bool
+	pub headers: List[HttpHeader]
+	pub body: List[U8]
+}
+
+def FetchResponse {
+	/// Constructs a `FetchResponse`, automatically setting `ok = (status >= 200 && status < 300)`.
+	pub fun New(status: I64, statusText: String, headers: List[HttpHeader], body: List[U8]) -> FetchResponse {
+		FetchResponse{
+			status: status
+			statusText: statusText
+			ok: status >= 200 && status < 300
+			headers: headers
+			body: body
+		}
+	}
+
+	/// Returns the response body decoded as a UTF-8 string.
+
+	pub fun Text(self) -> String {
+		BytesToString(self.body)
+	}
+
+	/// Returns a copy of the raw response body bytes.
+
+	pub fun Bytes(self) -> List[U8] {
+		var out: List[U8] = []
+		var i = 0
+		for i < self.body.Len() {
+			out.Push(self.body[i])
+			i += 1
+		}
+		out
+	}
+
+	/// Looks up a response header value using case-insensitive header name matching.
+
+	pub fun Header(self, name: String) -> ?String {
+		let target = AsciiLower(name)
+		var i = 0
+		for i < self.headers.Len() {
+			if AsciiLower(self.headers[i].name) == target {
+				return .Some(self.headers[i].value)
+			}
+			i += 1
+		}
+		.None
+	}
+
+	/// Encodes this `FetchResponse` as a JSON wire payload.
+
+	pub fun EncodeJson(self) -> String {
+		let sb = StringBuilder.New()
+		sb.Append("{\"status\":")
+		sb.AppendI64(self.status)
+		sb.Append(",\"statusText\":")
+		AppendJsonString(sb, self.statusText)
+		sb.Append(",\"ok\":")
+		AppendJsonBool(sb, self.ok)
+		sb.Append(",\"headers\":[")
+		var i = 0
+		for i < self.headers.Len() {
+			if i > 0 {
+				sb.AppendByte(b',')
+			}
+			sb.Append("{\"name\":")
+			AppendJsonString(sb, self.headers[i].name)
+			sb.Append(",\"value\":")
+			AppendJsonString(sb, self.headers[i].value)
+			sb.Append("}")
+			i += 1
+		}
+		sb.Append("],\"bodyBase64\":")
+		AppendJsonString(sb, Base64EncodeBytes(self.body))
+		sb.Append("}")
+		sb.Build()
+	}
+
+	/// Decodes a `FetchResponse` from JSON returned by `js/lin_web_api.mjs`.
+
+	pub fun DecodeJson(raw: String) -> FetchResponse ! String {
+		let root = match ParseWireJson(raw) {
+			.Ok(v) => *v
+			.Err(e) => return .Err(e)
+		}
+		let statusVal = match WireObjGet(root, "status") {
+			.Some(v) => v
+			.None => return .Err("web-api: FetchResponse missing 'status'")
+		}
+		let status = match WireAsI64(*statusVal) {
+			.Some(n) => n
+			.None => return .Err("web-api: FetchResponse 'status' must be integer")
+		}
+		var statusText = ""
+		match WireObjGet(root, "statusText") {
+			.Some(v) => {
+				match WireAsString(*v) {
+					.Some(s) => {
+						statusText = s
+					}
+					.None => {}
+				}
+			}
+			.None => {}
+		}
+		var ok = status >= 200 && status < 300
+		match WireObjGet(root, "ok") {
+			.Some(v) => {
+				match WireAsBool(*v) {
+					.Some(b) => {
+						ok = b
+					}
+					.None => {}
+				}
+			}
+			.None => {}
+		}
+		var headers: List[HttpHeader] = []
+		match WireObjGet(root, "headers") {
+			.Some(hv) => {
+				match *hv {
+					.Arr(items) => {
+						var i = 0
+						for i < items.Len() {
+							let item = *items[i]
+							let hn = match WireObjGet(item, "name") {
+								.Some(v) => match WireAsString(*v) {
+									.Some(s) => s
+									.None => ""
+								}
+								.None => ""
+							}
+							let val = match WireObjGet(item, "value") {
+								.Some(v) => match WireAsString(*v) {
+									.Some(s) => s
+									.None => ""
+								}
+								.None => ""
+							}
+							if hn.Len() > 0 {
+								headers.Push(HttpHeader{ name: hn; value: val })
+							}
+							i += 1
+						}
+					}
+					_ => {}
+				}
+			}
+			.None => {}
+		}
+		var body: List[U8] = []
+		match WireObjGet(root, "bodyBase64") {
+			.Some(bv) => {
+				match WireAsString(*bv) {
+					.Some(b64) => {
+						body = match Base64DecodeBytes(b64) {
+							.Ok(bs) => bs
+							.Err(e) => return .Err(e)
+						}
+					}
+					.None => {}
+				}
+			}
+			.None => {
+				match WireObjGet(root, "body") {
+					.Some(bv2) => {
+						match WireAsString(*bv2) {
+							.Some(txt) => {
+								body = StringToBytes(txt)
+							}
+							.None => {}
+						}
+					}
+					.None => {}
+				}
+			}
+		}
+		.Ok(FetchResponse{
+			status: status
+			statusText: statusText
+			ok: ok
+			headers: headers
+			body: body
+		})
+	}
+
+	/// Encodes this `FetchResponse` into a compact binary frame (`magic="LFRS"`, version=1).
+
+	pub fun EncodeBinary(self) -> List[U8] {
+		var w = BinWriter.New()
+		w.WriteU8(b'L')
+		w.WriteU8(b'F')
+		w.WriteU8(b'R')
+		w.WriteU8(b'S')
+		w.WriteU8(1)
+		w.WriteI64Le(self.status)
+		w.WriteString(self.statusText)
+		w.WriteU8(if self.ok { 1 } else { 0 })
+		w.WriteU32Le(self.headers.Len())
+		var i = 0
+		for i < self.headers.Len() {
+			w.WriteString(self.headers[i].name)
+			w.WriteString(self.headers[i].value)
+			i += 1
+		}
+		w.WriteBytes(self.body)
+		w.buf
+	}
+
+	/// Decodes a `FetchResponse` from binary bytes produced by `EncodeBinary()`.
+
+	pub fun DecodeBinary(data: List[U8]) -> FetchResponse ! String {
+		var r = BinReader.New(data)
+		let m0 = match r.ReadU8() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		let m1 = match r.ReadU8() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		let m2 = match r.ReadU8() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		let m3 = match r.ReadU8() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		let ver = match r.ReadU8() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		if m0 != b'L' || m1 != b'F' || m2 != b'R' || m3 != b'S' || ver != 1 {
+			return .Err("web-api: invalid FetchResponse binary header")
+		}
+		let status = match r.ReadI64Le() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		let statusText = match r.ReadString() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		let okByte = match r.ReadU8() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		let hCount = match r.ReadU32Le() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		var headers: List[HttpHeader] = []
+		var i = 0
+		for i < hCount {
+			let hn = match r.ReadString() {
+				.Ok(v) => v
+				.Err(e) => return .Err(e)
+			}
+			let hv = match r.ReadString() {
+				.Ok(v) => v
+				.Err(e) => return .Err(e)
+			}
+			headers.Push(HttpHeader{ name: hn; value: hv })
+			i += 1
+		}
+		let body = match r.ReadBytes() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		.Ok(FetchResponse{
+			status: status
+			statusText: statusText
+			ok: okByte != 0
+			headers: headers
+			body: body
+		})
+	}
+}

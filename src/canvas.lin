@@ -1,0 +1,486 @@
+//! Pure-Lin HTML5 Canvas 2D command buffer & JSON/binary wire encoder.
+
+/// Typed Canvas 2D drawing operation recorded by `Canvas2D`.
+pub enum CanvasCommand {
+	ClearRect(F64, F64, F64, F64)
+	FillRect(F64, F64, F64, F64)
+	StrokeRect(F64, F64, F64, F64)
+	BeginPath
+	ClosePath
+	MoveTo(F64, F64)
+	LineTo(F64, F64)
+	Arc(F64, F64, F64, F64, F64, Bool)
+	Fill
+	Stroke
+	FillText(String, F64, F64)
+	SetFillStyle(String)
+	SetStrokeStyle(String)
+	SetLineWidth(F64)
+	SetFont(String)
+	Save
+	Restore
+	Translate(F64, F64)
+	Rotate(F64)
+	Scale(F64, F64)
+	PutImageData(I64, I64, I64, I64, List[U8])
+}
+
+fun WriteCanvasCommandJson(sb: StringBuilder, cmd: CanvasCommand) {
+	match cmd {
+		.ClearRect(x, y, w, h) => {
+			sb.Append("{\"op\":\"clearRect\",\"x\":")
+			AppendJsonF64(sb, x)
+			sb.Append(",\"y\":")
+			AppendJsonF64(sb, y)
+			sb.Append(",\"w\":")
+			AppendJsonF64(sb, w)
+			sb.Append(",\"h\":")
+			AppendJsonF64(sb, h)
+			sb.Append("}")
+		}
+		.FillRect(x, y, w, h) => {
+			sb.Append("{\"op\":\"fillRect\",\"x\":")
+			AppendJsonF64(sb, x)
+			sb.Append(",\"y\":")
+			AppendJsonF64(sb, y)
+			sb.Append(",\"w\":")
+			AppendJsonF64(sb, w)
+			sb.Append(",\"h\":")
+			AppendJsonF64(sb, h)
+			sb.Append("}")
+		}
+		.StrokeRect(x, y, w, h) => {
+			sb.Append("{\"op\":\"strokeRect\",\"x\":")
+			AppendJsonF64(sb, x)
+			sb.Append(",\"y\":")
+			AppendJsonF64(sb, y)
+			sb.Append(",\"w\":")
+			AppendJsonF64(sb, w)
+			sb.Append(",\"h\":")
+			AppendJsonF64(sb, h)
+			sb.Append("}")
+		}
+		.BeginPath => sb.Append("{\"op\":\"beginPath\"}")
+		.ClosePath => sb.Append("{\"op\":\"closePath\"}")
+		.MoveTo(x, y) => {
+			sb.Append("{\"op\":\"moveTo\",\"x\":")
+			AppendJsonF64(sb, x)
+			sb.Append(",\"y\":")
+			AppendJsonF64(sb, y)
+			sb.Append("}")
+		}
+		.LineTo(x, y) => {
+			sb.Append("{\"op\":\"lineTo\",\"x\":")
+			AppendJsonF64(sb, x)
+			sb.Append(",\"y\":")
+			AppendJsonF64(sb, y)
+			sb.Append("}")
+		}
+		.Arc(x, y, radius, startAngle, endAngle, ccw) => {
+			sb.Append("{\"op\":\"arc\",\"x\":")
+			AppendJsonF64(sb, x)
+			sb.Append(",\"y\":")
+			AppendJsonF64(sb, y)
+			sb.Append(",\"r\":")
+			AppendJsonF64(sb, radius)
+			sb.Append(",\"start\":")
+			AppendJsonF64(sb, startAngle)
+			sb.Append(",\"end\":")
+			AppendJsonF64(sb, endAngle)
+			sb.Append(",\"ccw\":")
+			AppendJsonBool(sb, ccw)
+			sb.Append("}")
+		}
+		.Fill => sb.Append("{\"op\":\"fill\"}")
+		.Stroke => sb.Append("{\"op\":\"stroke\"}")
+		.FillText(text, x, y) => {
+			sb.Append("{\"op\":\"fillText\",\"text\":")
+			AppendJsonString(sb, text)
+			sb.Append(",\"x\":")
+			AppendJsonF64(sb, x)
+			sb.Append(",\"y\":")
+			AppendJsonF64(sb, y)
+			sb.Append("}")
+		}
+		.SetFillStyle(style) => {
+			sb.Append("{\"op\":\"fillStyle\",\"value\":")
+			AppendJsonString(sb, style)
+			sb.Append("}")
+		}
+		.SetStrokeStyle(style) => {
+			sb.Append("{\"op\":\"strokeStyle\",\"value\":")
+			AppendJsonString(sb, style)
+			sb.Append("}")
+		}
+		.SetLineWidth(width) => {
+			sb.Append("{\"op\":\"lineWidth\",\"value\":")
+			AppendJsonF64(sb, width)
+			sb.Append("}")
+		}
+		.SetFont(font) => {
+			sb.Append("{\"op\":\"font\",\"value\":")
+			AppendJsonString(sb, font)
+			sb.Append("}")
+		}
+		.Save => sb.Append("{\"op\":\"save\"}")
+		.Restore => sb.Append("{\"op\":\"restore\"}")
+		.Translate(x, y) => {
+			sb.Append("{\"op\":\"translate\",\"x\":")
+			AppendJsonF64(sb, x)
+			sb.Append(",\"y\":")
+			AppendJsonF64(sb, y)
+			sb.Append("}")
+		}
+		.Rotate(angle) => {
+			sb.Append("{\"op\":\"rotate\",\"angle\":")
+			AppendJsonF64(sb, angle)
+			sb.Append("}")
+		}
+		.Scale(x, y) => {
+			sb.Append("{\"op\":\"scale\",\"x\":")
+			AppendJsonF64(sb, x)
+			sb.Append(",\"y\":")
+			AppendJsonF64(sb, y)
+			sb.Append("}")
+		}
+		.PutImageData(x, y, width, height, rgba) => {
+			sb.Append("{\"op\":\"putImageData\",\"x\":")
+			sb.AppendI64(x)
+			sb.Append(",\"y\":")
+			sb.AppendI64(y)
+			sb.Append(",\"width\":")
+			sb.AppendI64(width)
+			sb.Append(",\"height\":")
+			sb.AppendI64(height)
+			sb.Append(",\"rgbaBase64\":")
+			AppendJsonString(sb, Base64EncodeBytes(rgba))
+			sb.Append("}")
+		}
+	}
+}
+
+fun WriteCanvasCommandBinary(var w: BinWriter, cmd: CanvasCommand) {
+	match cmd {
+		.ClearRect(x, y, width, height) => {
+			w.WriteU8(1)
+			w.WriteF64Fixed(x)
+			w.WriteF64Fixed(y)
+			w.WriteF64Fixed(width)
+			w.WriteF64Fixed(height)
+		}
+		.FillRect(x, y, width, height) => {
+			w.WriteU8(2)
+			w.WriteF64Fixed(x)
+			w.WriteF64Fixed(y)
+			w.WriteF64Fixed(width)
+			w.WriteF64Fixed(height)
+		}
+		.StrokeRect(x, y, width, height) => {
+			w.WriteU8(3)
+			w.WriteF64Fixed(x)
+			w.WriteF64Fixed(y)
+			w.WriteF64Fixed(width)
+			w.WriteF64Fixed(height)
+		}
+		.BeginPath => w.WriteU8(4)
+		.ClosePath => w.WriteU8(5)
+		.MoveTo(x, y) => {
+			w.WriteU8(6)
+			w.WriteF64Fixed(x)
+			w.WriteF64Fixed(y)
+		}
+		.LineTo(x, y) => {
+			w.WriteU8(7)
+			w.WriteF64Fixed(x)
+			w.WriteF64Fixed(y)
+		}
+		.Arc(x, y, radius, startAngle, endAngle, ccw) => {
+			w.WriteU8(8)
+			w.WriteF64Fixed(x)
+			w.WriteF64Fixed(y)
+			w.WriteF64Fixed(radius)
+			w.WriteF64Fixed(startAngle)
+			w.WriteF64Fixed(endAngle)
+			w.WriteU8(if ccw { 1 } else { 0 })
+		}
+		.Fill => w.WriteU8(9)
+		.Stroke => w.WriteU8(10)
+		.FillText(text, x, y) => {
+			w.WriteU8(11)
+			w.WriteString(text)
+			w.WriteF64Fixed(x)
+			w.WriteF64Fixed(y)
+		}
+		.SetFillStyle(style) => {
+			w.WriteU8(12)
+			w.WriteString(style)
+		}
+		.SetStrokeStyle(style) => {
+			w.WriteU8(13)
+			w.WriteString(style)
+		}
+		.SetLineWidth(width) => {
+			w.WriteU8(14)
+			w.WriteF64Fixed(width)
+		}
+		.SetFont(font) => {
+			w.WriteU8(15)
+			w.WriteString(font)
+		}
+		.Save => w.WriteU8(16)
+		.Restore => w.WriteU8(17)
+		.Translate(x, y) => {
+			w.WriteU8(18)
+			w.WriteF64Fixed(x)
+			w.WriteF64Fixed(y)
+		}
+		.Rotate(angle) => {
+			w.WriteU8(19)
+			w.WriteF64Fixed(angle)
+		}
+		.Scale(x, y) => {
+			w.WriteU8(20)
+			w.WriteF64Fixed(x)
+			w.WriteF64Fixed(y)
+		}
+		.PutImageData(x, y, width, height, rgba) => {
+			w.WriteU8(21)
+			w.WriteI64Le(x)
+			w.WriteI64Le(y)
+			w.WriteI64Le(width)
+			w.WriteI64Le(height)
+			w.WriteBytes(rgba)
+		}
+	}
+}
+
+/// Encodes a list of `CanvasCommand` operations as a compact JSON array.
+pub fun EncodeCanvasCommandsJson(cmds: List[CanvasCommand]) -> String {
+	let sb = StringBuilder.New()
+	sb.AppendByte(b'[')
+	var i = 0
+	for i < cmds.Len() {
+		if i > 0 {
+			sb.AppendByte(b',')
+		}
+		WriteCanvasCommandJson(sb, cmds[i])
+		i += 1
+	}
+	sb.AppendByte(b']')
+	sb.Build()
+}
+
+/// Immediate-mode Canvas 2D recorder emitting compact JSON or binary command streams for browsers.
+pub struct Canvas2D {
+	pub canvasId: String
+	pub width: I64
+	pub height: I64
+	commands: List[CanvasCommand]
+}
+
+def Canvas2D {
+	/// Creates a new `Canvas2D` recorder targeting a browser `<canvas>` element ID.
+	pub fun New(canvasId: String, width: I64, height: I64) -> Canvas2D {
+		Canvas2D{
+			canvasId: canvasId
+			width: width
+			height: height
+			commands: []
+		}
+	}
+
+	/// Clears the rectangle `(x, y, w, h)` to transparent black.
+
+	pub fun ClearRect(var self, x: F64, y: F64, w: F64, h: F64) {
+		self.commands.Push(.ClearRect(x, y, w, h))
+	}
+
+	/// Fills the rectangle `(x, y, w, h)` using the current fill style.
+
+	pub fun FillRect(var self, x: F64, y: F64, w: F64, h: F64) {
+		self.commands.Push(.FillRect(x, y, w, h))
+	}
+
+	/// Strokes the outline of `(x, y, w, h)` using the current stroke style and line width.
+
+	pub fun StrokeRect(var self, x: F64, y: F64, w: F64, h: F64) {
+		self.commands.Push(.StrokeRect(x, y, w, h))
+	}
+
+	/// Begins a new vector path.
+
+	pub fun BeginPath(var self) {
+		self.commands.Push(.BeginPath)
+	}
+
+	/// Closes the current sub-path with a straight line to its start point.
+
+	pub fun ClosePath(var self) {
+		self.commands.Push(.ClosePath)
+	}
+
+	/// Moves the path cursor to `(x, y)`.
+
+	pub fun MoveTo(var self, x: F64, y: F64) {
+		self.commands.Push(.MoveTo(x, y))
+	}
+
+	/// Connects the current point to `(x, y)` with a straight segment.
+
+	pub fun LineTo(var self, x: F64, y: F64) {
+		self.commands.Push(.LineTo(x, y))
+	}
+
+	/// Adds a circular arc centered at `(x, y)`.
+
+	pub fun Arc(var self, x: F64, y: F64, radius: F64, startAngle: F64, endAngle: F64, counterclockwise: Bool) {
+		self.commands.Push(.Arc(x, y, radius, startAngle, endAngle, counterclockwise))
+	}
+
+	/// Fills the current path.
+
+	pub fun Fill(var self) {
+		self.commands.Push(.Fill)
+	}
+
+	/// Strokes the current path.
+
+	pub fun Stroke(var self) {
+		self.commands.Push(.Stroke)
+	}
+
+	/// Draws filled text at `(x, y)`.
+
+	pub fun FillText(var self, text: String, x: F64, y: F64) {
+		self.commands.Push(.FillText(text, x, y))
+	}
+
+	/// Sets the CSS color/style used for fill operations.
+
+	pub fun SetFillStyle(var self, style: String) {
+		self.commands.Push(.SetFillStyle(style))
+	}
+
+	/// Sets the CSS color/style used for stroke operations.
+
+	pub fun SetStrokeStyle(var self, style: String) {
+		self.commands.Push(.SetStrokeStyle(style))
+	}
+
+	/// Sets the stroke line width in pixels.
+
+	pub fun SetLineWidth(var self, width: F64) {
+		self.commands.Push(.SetLineWidth(width))
+	}
+
+	/// Sets the CSS font specification (e.g. `"16px sans-serif"`).
+
+	pub fun SetFont(var self, font: String) {
+		self.commands.Push(.SetFont(font))
+	}
+
+	/// Pushes the current canvas transformation & style state onto the stack.
+
+	pub fun Save(var self) {
+		self.commands.Push(.Save)
+	}
+
+	/// Pops the most recently saved canvas state from the stack.
+
+	pub fun Restore(var self) {
+		self.commands.Push(.Restore)
+	}
+
+	/// Translates the canvas origin by `(x, y)`.
+
+	pub fun Translate(var self, x: F64, y: F64) {
+		self.commands.Push(.Translate(x, y))
+	}
+
+	/// Rotates the canvas coordinate system by `angle` radians.
+
+	pub fun Rotate(var self, angle: F64) {
+		self.commands.Push(.Rotate(angle))
+	}
+
+	/// Scales the canvas coordinate system by `(x, y)`.
+
+	pub fun Scale(var self, x: F64, y: F64) {
+		self.commands.Push(.Scale(x, y))
+	}
+
+	/// Blits raw RGBA pixel bytes (`width * height * 4` bytes) at integer offset `(x, y)`.
+
+	pub fun PutImageData(var self, x: I64, y: I64, width: I64, height: I64, rgba: List[U8]) {
+		self.commands.Push(.PutImageData(x, y, width, height, rgba))
+	}
+
+	/// Returns the number of queued drawing commands.
+
+	pub fun CommandCount(self) -> I64 {
+		self.commands.Len()
+	}
+
+	/// Returns a copy of queued commands without clearing the buffer.
+
+	pub fun Commands(self) -> List[CanvasCommand] {
+		var out: List[CanvasCommand] = []
+		var i = 0
+		for i < self.commands.Len() {
+			out.Push(self.commands[i])
+			i += 1
+		}
+		out
+	}
+
+	/// Clears all queued drawing commands.
+
+	pub fun Clear(var self) {
+		self.commands.Clear()
+	}
+
+	/// Encodes a `{ "canvasId", "width", "height", "commands": [...] }` JSON envelope.
+
+	pub fun EncodeJson(self) -> String {
+		let sb = StringBuilder.New()
+		sb.Append("{\"canvasId\":")
+		AppendJsonString(sb, self.canvasId)
+		sb.Append(",\"width\":")
+		sb.AppendI64(self.width)
+		sb.Append(",\"height\":")
+		sb.AppendI64(self.height)
+		sb.Append(",\"commands\":")
+		sb.Append(EncodeCanvasCommandsJson(self.commands))
+		sb.Append("}")
+		sb.Build()
+	}
+
+	/// Encodes queued commands to JSON and clears the queue.
+
+	pub fun DrainJson(var self) -> String {
+		let json = self.EncodeJson()
+		self.commands.Clear()
+		json
+	}
+
+	/// Encodes the command stream into a compact binary frame (`magic="LC2D"`, version=1).
+
+	pub fun EncodeBinary(self) -> List[U8] {
+		var w = BinWriter.New()
+		w.WriteU8(b'L')
+		w.WriteU8(b'C')
+		w.WriteU8(b'2')
+		w.WriteU8(b'D')
+		w.WriteU8(1)
+		w.WriteString(self.canvasId)
+		w.WriteI64Le(self.width)
+		w.WriteI64Le(self.height)
+		w.WriteU32Le(self.commands.Len())
+		var i = 0
+		for i < self.commands.Len() {
+			WriteCanvasCommandBinary(var w, self.commands[i])
+			i += 1
+		}
+		w.buf
+	}
+}
