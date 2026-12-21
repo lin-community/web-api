@@ -327,3 +327,146 @@ test('LinDomHost blocks dangerous URL schemes on URL properties and attributes',
     assert.equal(host.nodes.get(2).attributes.get('src'), '/img/logo.png')
   })
 })
+
+test('LinDomHost blocks prototype pollution properties on setProperty and setAttr', () => {
+  withFakeDocument(() => {
+    const root = new FakeNode('div', false)
+    const host = new LinDomHost(root)
+    host.applyJson([{ op: 'createElement', id: 1, tag: 'div' }])
+    const el = host.nodes.get(1)
+    const protoBefore = Object.getPrototypeOf(el)
+
+    const blockedNames = [
+      '__proto__',
+      '__PROTO__',
+      ' __proto__ ',
+      'constructor',
+      'CONSTRUCTOR',
+      'proto\ttype',
+    ]
+    for (const name of blockedNames) {
+      assert.throws(
+        () => host.applyJson([{ op: 'setProperty', id: 1, prop: name, value: 'polluted' }]),
+        /web-api: blocked dangerous DOM property/,
+        `expected setProperty ${JSON.stringify(name)} to be blocked`,
+      )
+      assert.throws(
+        () => host.applyJson([{ op: 'setAttr', id: 1, name, value: 'polluted' }]),
+        /web-api: blocked dangerous DOM property/,
+        `expected setAttr ${JSON.stringify(name)} to be blocked`,
+      )
+    }
+
+    assert.equal(Object.getPrototypeOf(el), protoBefore)
+    assert.equal(Object.prototype.polluted, undefined)
+    assert.equal(Object.prototype.hasOwnProperty.call(el, 'constructor'), false)
+    assert.equal(el.attributes.has('__proto__'), false)
+    assert.equal(el.attributes.has('constructor'), false)
+    assert.equal(el.attributes.has('prototype'), false)
+
+    // Safe DOM properties still apply.
+    host.applyJson([{ op: 'setProperty', id: 1, prop: 'title', value: 'ok' }])
+    assert.equal(el.title, 'ok')
+  })
+})
+
+test('LinDomHost blocks dangerous URLs on data property and data attribute', () => {
+  withFakeDocument(() => {
+    const root = new FakeNode('div', false)
+    const host = new LinDomHost(root)
+    host.applyJson([{ op: 'createElement', id: 1, tag: 'object' }])
+    const objectEl = host.nodes.get(1)
+
+    const dangerousUrls = [
+      'javascript:alert(1)',
+      '  JaVaScRiPt:alert(1)',
+      '\u0000javascript:alert(1)',
+      'data:image/svg+xml,<svg onload=alert(1)>',
+      'DATA:IMAGE/SVG+XML;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+',
+      ' data:image/svg+xml,<svg onload=alert(1)>',
+      '\tdata:image/svg+xml,<svg onload=alert(1)>',
+    ]
+    for (const url of dangerousUrls) {
+      assert.throws(
+        () => host.applyJson([{ op: 'setProperty', id: 1, prop: 'data', value: url }]),
+        /web-api: blocked dangerous URL scheme/,
+        `expected data property URL ${JSON.stringify(url)} to be blocked`,
+      )
+      assert.throws(
+        () => host.applyJson([{ op: 'setAttr', id: 1, name: 'data', value: url }]),
+        /web-api: blocked dangerous URL scheme/,
+        `expected data attribute URL ${JSON.stringify(url)} to be blocked`,
+      )
+    }
+
+    assert.equal(objectEl.data, undefined)
+    assert.equal(objectEl.attributes.has('data'), false)
+
+    const safeDataUrls = [
+      'https://example.test/movie.swf',
+      '/media/object.svg',
+      'data:image/png;base64,AAAA',
+      'data:image/gif;base64,AAAA',
+    ]
+    for (const url of safeDataUrls) {
+      host.applyJson([{ op: 'setProperty', id: 1, prop: 'data', value: url }])
+      assert.equal(objectEl.data, url)
+      host.applyJson([{ op: 'setAttr', id: 1, name: 'data', value: url }])
+      assert.equal(objectEl.attributes.get('data'), url)
+    }
+  })
+})
+
+test('LinDomHost blocks data:image/svg+xml on href and src properties and attributes', () => {
+  withFakeDocument(() => {
+    const root = new FakeNode('div', false)
+    const host = new LinDomHost(root)
+    host.applyJson([
+      { op: 'createElement', id: 1, tag: 'a' },
+      { op: 'createElement', id: 2, tag: 'img' },
+    ])
+
+    const dangerousSvgUrls = [
+      'data:image/svg+xml,<svg onload=alert(1)>',
+      'DATA:IMAGE/SVG+XML,<svg onload=alert(1)>',
+      'data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+',
+      '  data:image/svg+xml,<svg onload=alert(1)>',
+      '\u0000data:image/svg+xml,<svg onload=alert(1)>',
+      '\tDATA:IMAGE/SVG+XML;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+',
+    ]
+    for (const prop of ['href', 'src']) {
+      for (const url of dangerousSvgUrls) {
+        assert.throws(
+          () => host.applyJson([{ op: 'setProperty', id: 1, prop, value: url }]),
+          /web-api: blocked dangerous URL scheme/,
+          `expected ${prop}=${JSON.stringify(url)} to be blocked`,
+        )
+      }
+    }
+    for (const name of ['href', 'src']) {
+      for (const url of dangerousSvgUrls) {
+        assert.throws(
+          () => host.applyJson([{ op: 'setAttr', id: 2, name, value: url }]),
+          /web-api: blocked dangerous URL scheme/,
+          `expected attr ${name}=${JSON.stringify(url)} to be blocked`,
+        )
+      }
+    }
+
+    assert.equal(host.nodes.get(1).href, undefined)
+    assert.equal(host.nodes.get(2).attributes.has('src'), false)
+
+    // Safe URLs remain accepted on href/src.
+    for (const url of [
+      'https://example.test/image.png',
+      '/assets/logo.png',
+      '#section',
+      'data:image/png;base64,AAAA',
+    ]) {
+      host.applyJson([{ op: 'setProperty', id: 1, prop: 'href', value: url }])
+      assert.equal(host.nodes.get(1).href, url)
+      host.applyJson([{ op: 'setAttr', id: 2, name: 'src', value: url }])
+      assert.equal(host.nodes.get(2).attributes.get('src'), url)
+    }
+  })
+})
