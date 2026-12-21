@@ -1,6 +1,7 @@
 //! Pure-Lin wire serialization helpers (JSON, Base64, compact binary) for browser host communication.
 
 import core.math
+import std.encoding
 
 // UTF-16 surrogate range (Unicode Standard §3.8 / RFC 8259 §7)
 const UTF16_HIGH_SURROGATE_MIN: I64 = 0xD800
@@ -73,67 +74,35 @@ fun AsciiLower(s: String) -> String {
 
 // --- Base64 for Binary Payloads ---
 
-const B64_ALPHABET: String = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-
 pub fun Base64EncodeBytes(data: List[U8]) -> String {
-	let sb = StringBuilder.New()
-	let n = data.Len()
-	var i = 0
-	for i < n {
-		let b0 = data[i] as I64
-		let has1 = i + 1 < n
-		let has2 = i + 2 < n
-		let b1 = if has1 { data[i + 1] as I64 } else { 0 }
-		let b2 = if has2 { data[i + 2] as I64 } else { 0 }
-		let triple = b0 << 16 | b1 << 8 | b2
-		sb.AppendByte(B64_ALPHABET.ByteAt(triple >> 18 & 63))
-		sb.AppendByte(B64_ALPHABET.ByteAt(triple >> 12 & 63))
-		if has1 {
-			sb.AppendByte(B64_ALPHABET.ByteAt(triple >> 6 & 63))
-		} else {
-			sb.AppendByte(b'=')
-		}
-		if has2 {
-			sb.AppendByte(B64_ALPHABET.ByteAt(triple & 63))
-		} else {
-			sb.AppendByte(b'=')
-		}
-		i += 3
-	}
-	sb.Build()
-}
-
-fun B64Val(b: U8) -> I64 {
-	if b >= b'A' && b <= b'Z' { return (b - b'A') as I64 }
-	if b >= b'a' && b <= b'z' { return (b - b'a') as I64 + 26 }
-	if b >= b'0' && b <= b'9' { return (b - b'0') as I64 + 52 }
-	if b == b'+' || b == b'-' { return 62 }
-	if b == b'/' || b == b'_' { return 63 }
-	-1
+	encoding.Base64Encode(BytesToString(data))
 }
 
 pub fun Base64DecodeBytes(s: String) -> List[U8] ! String {
-	var out: List[U8] = []
-	var buf: I64 = 0
-	var bits: I64 = 0
+	// Normalize to standard alphabet and drop '=' anywhere so std.encoding preserves
+	// web-api's permissive mixed-alphabet and padding/trailing behavior.
+	let sb = StringBuilder.New()
 	var i = 0
 	for i < s.Len() {
 		let b = s.ByteAt(i)
-		if b == b'=' || b == b' ' || b == b'\n' || b == b'\r' || b == b'\t' {
+		if b == b'=' {
 			i += 1
 			continue
 		}
-		let v = B64Val(b)
-		if v < 0 { return .Err("web-api: invalid base64 character") }
-		buf = buf << 6 | v
-		bits += 6
-		if bits >= 8 {
-			bits -= 8
-			out.Push((buf >> bits & 0xFF) as U8)
+		if b == b'-' {
+			sb.AppendByte(b'+')
+		} else if b == b'_' {
+			sb.AppendByte(b'/')
+		} else {
+			sb.AppendByte(b)
 		}
 		i += 1
 	}
-	.Ok(out)
+	let decoded = match encoding.Base64Decode(sb.Build()) {
+		.Ok(v) => v
+		.Err(_) => return .Err("web-api: invalid base64 character")
+	}
+	.Ok(StringToBytes(decoded))
 }
 
 // --- JSON Encoding Helpers ---

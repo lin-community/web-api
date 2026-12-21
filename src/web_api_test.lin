@@ -754,6 +754,79 @@ fun TestWireJsonNonFiniteSerializesAsNull(t: ^testing.Test) {
 	}
 }
 
+@Test
+fun TestBase64EncodingAndDecodingParity(t: ^testing.Test) {
+	// RFC 4648 standard encode vectors (with '=' padding)
+	t.Equal(Base64EncodeBytes([]), "")
+	t.Equal(Base64EncodeBytes(StringToBytes("f")), "Zg==")
+	t.Equal(Base64EncodeBytes(StringToBytes("fo")), "Zm8=")
+	t.Equal(Base64EncodeBytes(StringToBytes("foob")), "Zm9vYg==")
+	t.Equal(Base64EncodeBytes(StringToBytes("fooba")), "Zm9vYmE=")
+	t.Equal(Base64EncodeBytes(StringToBytes("foobar")), "Zm9vYmFy")
+	let raw: List[U8] = [0, 255, 0, 128, 255]
+	t.Equal(Base64EncodeBytes(raw), "AP8AgP8=")
+
+	// Standard decode round-trips and accepts missing/extra padding
+	t.Equal(BytesToString(DecodeBase64OrFail(t, "")), "")
+	t.Equal(BytesToString(DecodeBase64OrFail(t, "Zg==")), "f")
+	t.Equal(BytesToString(DecodeBase64OrFail(t, "Zg")), "f")
+	t.Equal(BytesToString(DecodeBase64OrFail(t, "Zm8=")), "fo")
+	t.Equal(BytesToString(DecodeBase64OrFail(t, "Zm9vYmFy")), "foobar")
+	let decodedRaw = DecodeBase64OrFail(t, "AP8AgP8=")
+	t.Equal(decodedRaw.Len(), 5)
+	t.Equal(decodedRaw[0] as I64, 0)
+	t.Equal(decodedRaw[1] as I64, 255)
+	t.Equal(decodedRaw[3] as I64, 128)
+	t.Equal(decodedRaw[4] as I64, 255)
+
+	// URL-safe alphabet (- and _), padded or unpadded
+	let urlBytes = DecodeBase64OrFail(t, "-_8=")
+	t.Equal(urlBytes.Len(), 2)
+	t.Equal(urlBytes[0] as I64, 0xFB)
+	t.Equal(urlBytes[1] as I64, 0xFF)
+	let urlUnpadded = DecodeBase64OrFail(t, "-_8")
+	t.Equal(urlUnpadded.Len(), 2)
+	t.Equal(urlUnpadded[0] as I64, 0xFB)
+	t.Equal(urlUnpadded[1] as I64, 0xFF)
+	let mixed = DecodeBase64OrFail(t, "+-/_")
+	t.Equal(mixed.Len(), 3)
+	t.Equal(mixed[0] as I64, 251)
+	t.Equal(mixed[1] as I64, 239)
+	t.Equal(mixed[2] as I64, 255)
+
+	// '=' and ASCII whitespace are ignored anywhere; trailing data still decodes
+	t.Equal(BytesToString(DecodeBase64OrFail(t, " Z m\t9\r\n v ")), "foo")
+	t.Equal(BytesToString(DecodeBase64OrFail(t, "Zm==9v")), "foo")
+	let trailing = DecodeBase64OrFail(t, "Zg==A")
+	t.Equal(trailing.Len(), 2)
+	t.Equal(trailing[0] as I64, 102)
+	t.Equal(trailing[1] as I64, 0)
+
+	// Invalid characters anywhere (including after padding) keep the web-api error prefix
+	match Base64DecodeBytes("!!!invalid!!!") {
+		.Ok(_) => t.Fail("expected invalid base64 error")
+		.Err(e) => t.Equal(e, "web-api: invalid base64 character")
+	}
+	match Base64DecodeBytes("Zg==!") {
+		.Ok(_) => t.Fail("expected error for invalid trailing character after padding")
+		.Err(e) => t.Equal(e, "web-api: invalid base64 character")
+	}
+	match Base64DecodeBytes("@@@") {
+		.Ok(_) => t.Fail("expected invalid base64 error")
+		.Err(e) => t.Equal(e, "web-api: invalid base64 character")
+	}
+}
+
+fun DecodeBase64OrFail(t: ^testing.Test, s: String) -> List[U8] {
+	match Base64DecodeBytes(s) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			[]
+		}
+	}
+}
+
 @Bench
 fun BenchWireJsonRoundTrip(b: ^testing.Bench) {
 	let headers: List[HttpHeader] = [HttpHeader{ name: "Content-Type"; value: "application/json; charset=utf-8" }, HttpHeader{ name: "X-Request-Id"; value: "bench-req-001" }]
