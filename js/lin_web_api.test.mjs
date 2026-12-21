@@ -10,6 +10,11 @@ class FakeNode {
     this.childNodes = []
     this._text = ''
     this.listeners = new Map()
+    this.attributes = new Map()
+  }
+
+  setAttribute(name, value) {
+    this.attributes.set(String(name), String(value))
   }
 
   get textContent() {
@@ -202,4 +207,123 @@ test('executeLinFetch preserves successful response shape', async () => {
   } finally {
     globalThis.fetch = prevFetch
   }
+})
+
+
+function withFakeDocument(fn) {
+  const prevDoc = globalThis.document
+  globalThis.document = {
+    createElement: (tag) => new FakeNode(tag, false),
+    createTextNode: (text) => {
+      const n = new FakeNode('#text', true)
+      n.textContent = text
+      return n
+    },
+  }
+  try {
+    return fn()
+  } finally {
+    globalThis.document = prevDoc
+  }
+}
+
+test('LinDomHost blocks dangerous DOM properties case-insensitively', () => {
+  withFakeDocument(() => {
+    const root = new FakeNode('div', false)
+    const host = new LinDomHost(root)
+    host.applyJson([{ op: 'createElement', id: 1, tag: 'div' }])
+    const el = host.nodes.get(1)
+
+    const blockedProps = [
+      'innerHTML',
+      'outerHTML',
+      'srcdoc',
+      'onclick',
+      'ONCLICK',
+      'onLoad',
+      'on',
+      ' innerHTML ',
+      'inner\tHTML',
+    ]
+    for (const prop of blockedProps) {
+      assert.throws(
+        () => host.applyJson([{ op: 'setProperty', id: 1, prop, value: '<script>alert(1)</script>' }]),
+        /web-api: blocked dangerous DOM property/,
+        `expected ${JSON.stringify(prop)} to be blocked`,
+      )
+      assert.equal(Object.prototype.hasOwnProperty.call(el, prop), false)
+    }
+
+    // Safe DOM properties still apply.
+    host.applyJson([{ op: 'setProperty', id: 1, prop: 'title', value: 'hello' }])
+    assert.equal(el.title, 'hello')
+    host.applyJson([{ op: 'setProperty', id: 1, prop: 'disabled', value: 'true' }])
+    assert.equal(el.disabled, true)
+  })
+})
+
+test('LinDomHost blocks dangerous URL schemes on URL properties and attributes', () => {
+  withFakeDocument(() => {
+    const root = new FakeNode('div', false)
+    const host = new LinDomHost(root)
+    host.applyJson([
+      { op: 'createElement', id: 1, tag: 'a' },
+      { op: 'createElement', id: 2, tag: 'img' },
+    ])
+
+    const urlProps = ['href', 'src', 'action', 'formAction', 'xlink:href']
+    const dangerousUrls = [
+      'javascript:alert(1)',
+      'JaVaScRiPt:alert(1)',
+      '  javascript:alert(1)',
+      '\tjava\nscript:alert(1)',
+      'java\tscript:alert(1)',
+      '\u0000javascript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'DATA:TEXT/HTML;base64,PHNjcmlwdD4=',
+      ' data : text/html ,<script>alert(1)</script>',
+      'vbscript:msgbox(1)',
+      '\u0001vbscript:msgbox(1)',
+    ]
+    for (const prop of urlProps) {
+      for (const url of dangerousUrls) {
+        assert.throws(
+          () => host.applyJson([{ op: 'setProperty', id: 1, prop, value: url }]),
+          /web-api: blocked dangerous URL scheme/,
+          `expected ${prop}=${JSON.stringify(url)} to be blocked`,
+        )
+      }
+    }
+
+    // Dangerous attributes are also blocked on setAttr.
+    for (const name of ['onclick', 'ONCLICK', 'on', 'srcdoc', 'innerHTML']) {
+      assert.throws(
+        () => host.applyJson([{ op: 'setAttr', id: 1, name, value: '<script>' }]),
+        /web-api: blocked dangerous DOM property/,
+      )
+    }
+    for (const name of ['href', 'src', 'action', 'formAction', 'xlink:href']) {
+      assert.throws(
+        () => host.applyJson([{ op: 'setAttr', id: 1, name, value: '  javascript:alert(1)' }]),
+        /web-api: blocked dangerous URL scheme/,
+      )
+    }
+
+    // Safe URL schemes, relative paths, fragments and mailto remain allowed.
+    const safeUrls = [
+      'https://example.test/path?q=1',
+      'http://example.test/',
+      '/relative/path',
+      'relative/path',
+      '#fragment',
+      'mailto:user@example.test',
+      'data:image/png;base64,AAAA',
+    ]
+    for (const url of safeUrls) {
+      host.applyJson([{ op: 'setProperty', id: 1, prop: 'href', value: url }])
+      assert.equal(host.nodes.get(1).href, url)
+    }
+    host.applyJson([{ op: 'setAttr', id: 2, name: 'src', value: '/img/logo.png' }])
+    assert.equal(host.nodes.get(2).attributes.get('src'), '/img/logo.png')
+  })
 })

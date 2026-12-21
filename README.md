@@ -6,6 +6,7 @@ Pure-Lin browser Web APIs command protocol and JavaScript / WebAssembly host bri
 - **Cross-target ready** — compiles and passes unit tests identically on native, `--target wasm32-wasi`, `--target wasm32-none`, and `--target js`.
 - **Deterministic headless testing** — includes an in-memory `MockDomHost` with attribute/style/property storage, event bubbling, and HTML snapshot rendering.
 - **Browser ES module runtime** — ships `js/lin_web_api.mjs` executing DOM, Canvas 2D, Fetch, WebAudio, Storage, and Timer command batches directly in browsers.
+- **DOM sink hardening** — the JS DOM host rejects `innerHTML`, `outerHTML`, `srcdoc`, all `on*` event-handler properties/attributes, and `javascript:` / `vbscript:` / `data:text/html` URLs on `href`, `src`, `action`, `formAction`, and `xlink:href`.
 
 ## Installation
 
@@ -73,7 +74,9 @@ let reqBin = req.EncodeBinary()  // or binary frame for WASM linear memory
 
 JSON wire parsing rejects integers outside the signed 64-bit range (including `I64_MIN`/`I64_MAX`
 boundaries), and non-finite floating-point values (`NaN` / `±Infinity`) serialize as `null` per
-RFC 8259 / `JSON.stringify` instead of emitting invalid JSON tokens.
+RFC 8259 / `JSON.stringify` instead of emitting invalid JSON tokens. JSON container nesting
+(arrays/objects) is limited to 64 levels; deeper payloads return a `web-api:` error instead of
+overflowing the parser stack.
 
 ### 4. WebAudio (`AudioGraph`, `OscillatorType`, `BiquadFilterType`, `PcmBuffer`)
 

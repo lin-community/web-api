@@ -1,6 +1,44 @@
 // Pure-ES-module browser host dispatcher for Lin `web-api` command streams.
 // Supports DOM, Canvas 2D, Fetch, WebAudio, Web Storage, and Timers/requestAnimationFrame.
 
+// ZD-8c: DOM property / attribute security filters.
+// Dangerous properties (HTML sinks and inline event handlers) are rejected case-insensitively.
+const BLOCKED_DOM_PROPERTIES = new Set(['innerhtml', 'outerhtml', 'srcdoc'])
+const URL_PROPERTY_NAMES = new Set(['href', 'src', 'action', 'formaction', 'xlink:href'])
+// Strip ASCII/Unicode control characters and whitespace before checking names and URL schemes.
+const CONTROL_OR_WHITESPACE = /[\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2060\ufeff]+/g
+
+function normalizeDomName(name) {
+  return String(name ?? '')
+    .replace(CONTROL_OR_WHITESPACE, '')
+    .toLowerCase()
+}
+
+function isDangerousDomName(name) {
+  const normalized = normalizeDomName(name)
+  return BLOCKED_DOM_PROPERTIES.has(normalized) || normalized.startsWith('on')
+}
+
+function isDangerousUrl(value) {
+  const normalized = String(value ?? '')
+    .replace(CONTROL_OR_WHITESPACE, '')
+    .toLowerCase()
+  if (normalized.startsWith('javascript:') || normalized.startsWith('vbscript:')) return true
+  if (normalized.startsWith('data:text/html') || normalized.startsWith('data:application/xhtml+xml')) {
+    return true
+  }
+  return false
+}
+
+function assertSafeDomProperty(name, value) {
+  if (isDangerousDomName(name)) {
+    throw new Error(`web-api: blocked dangerous DOM property "${String(name)}"`)
+  }
+  if (URL_PROPERTY_NAMES.has(normalizeDomName(name)) && isDangerousUrl(value)) {
+    throw new Error(`web-api: blocked dangerous URL scheme in property "${String(name)}"`)
+  }
+}
+
 function base64ToBytes(b64) {
   if (!b64) return new Uint8Array(0)
   const bin = atob(b64)
@@ -86,7 +124,9 @@ export class LinDomHost {
       }
       case 'setAttr': {
         const el = this.nodes.get(cmd.id)
-        if (el && el.setAttribute) el.setAttribute(cmd.name, cmd.value)
+        if (!el) break
+        assertSafeDomProperty(cmd.name, cmd.value)
+        if (el.setAttribute) el.setAttribute(cmd.name, cmd.value)
         break
       }
       case 'removeAttr': {
@@ -177,6 +217,7 @@ export class LinDomHost {
       case 'setProperty': {
         const el = this.nodes.get(cmd.id)
         if (!el) break
+        assertSafeDomProperty(cmd.prop, cmd.value)
         if (cmd.prop === 'checked' || cmd.prop === 'disabled') {
           el[cmd.prop] = cmd.value === 'true'
         } else {

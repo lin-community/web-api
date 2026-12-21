@@ -736,6 +736,103 @@ fun TestWireJsonIntegerOverflowBounds(t: ^testing.Test) {
 }
 
 @Test
+fun TestWireJsonNestingDepthLimit(t: ^testing.Test) {
+	// Valid JSON with ordinary nesting still parses.
+	match ParseWireJson("{\"a\":[1,{\"b\":[true,null,\"ok\"]}]}") {
+		.Ok(_) => {}
+		.Err(e) => t.Fail(e)
+	}
+
+	// 64 nested arrays are accepted (limit is inclusive).
+	let okArrays = StringBuilder.New()
+	var i = 0
+	for i < 64 {
+		okArrays.AppendByte(b'[')
+		i += 1
+	}
+	okArrays.Append("1")
+	i = 0
+	for i < 64 {
+		okArrays.AppendByte(b']')
+		i += 1
+	}
+	match ParseWireJson(okArrays.Build()) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail(e)
+	}
+
+	// 65 nested arrays are rejected cleanly with the depth error.
+	let tooDeepArrays = StringBuilder.New()
+	var j = 0
+	for j < 65 {
+		tooDeepArrays.AppendByte(b'[')
+		j += 1
+	}
+	tooDeepArrays.Append("1")
+	j = 0
+	for j < 65 {
+		tooDeepArrays.AppendByte(b']')
+		j += 1
+	}
+	match ParseWireJson(tooDeepArrays.Build()) {
+		.Ok(_) => t.Fail("expected nesting depth error for 65 nested arrays")
+		.Err(e) => t.Equal(e, "web-api: JSON nesting depth exceeds 64")
+	}
+
+	// 200 nested arrays must return an error instead of overflowing.
+	let deepArrays = StringBuilder.New()
+	var k = 0
+	for k < 200 {
+		deepArrays.AppendByte(b'[')
+		k += 1
+	}
+	k = 0
+	for k < 200 {
+		deepArrays.AppendByte(b']')
+		k += 1
+	}
+	match ParseWireJson(deepArrays.Build()) {
+		.Ok(_) => t.Fail("expected nesting depth error for 200 nested arrays")
+		.Err(e) => t.Equal(e, "web-api: JSON nesting depth exceeds 64")
+	}
+
+	// 64 nested objects are accepted; 100 nested objects are rejected cleanly.
+	let okObjects = StringBuilder.New()
+	var o = 0
+	for o < 64 {
+		okObjects.Append("{\"a\":")
+		o += 1
+	}
+	okObjects.Append("1")
+	o = 0
+	for o < 64 {
+		okObjects.AppendByte(b'}')
+		o += 1
+	}
+	match ParseWireJson(okObjects.Build()) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail(e)
+	}
+
+	let deepObjects = StringBuilder.New()
+	var d = 0
+	for d < 100 {
+		deepObjects.Append("{\"a\":")
+		d += 1
+	}
+	deepObjects.Append("1")
+	d = 0
+	for d < 100 {
+		deepObjects.AppendByte(b'}')
+		d += 1
+	}
+	match ParseWireJson(deepObjects.Build()) {
+		.Ok(_) => t.Fail("expected nesting depth error for 100 nested objects")
+		.Err(e) => t.Equal(e, "web-api: JSON nesting depth exceeds 64")
+	}
+}
+
+@Test
 fun TestWireJsonNonFiniteSerializesAsNull(t: ^testing.Test) {
 	let big = 1.0e300
 	let inf = big * big

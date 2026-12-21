@@ -12,6 +12,8 @@ const UTF16_SURROGATE_OFFSET: I64 = 0x10000
 const UNICODE_REPLACEMENT_CHAR: I64 = 0xFFFD
 // Cap JSON exponent magnitude to avoid I64 overflow and unnecessary scaling work (IEEE 754 F64 max exp is ~308)
 const JSON_MAX_EXPONENT_ABS: I64 = 10000
+// Maximum JSON array/object nesting depth accepted by ParseWireJson (bounds recursion stack)
+const JSON_MAX_DEPTH: I64 = 64
 // I64 bounds and decimal digit limits used by checked JSON integer parsing
 const I64_MAX: I64 = 9223372036854775807
 const I64_MIN: I64 = -9223372036854775807 - 1
@@ -244,7 +246,7 @@ def WireJsonParser {
 		.Some(self.src.ByteAt(self.pos))
 	}
 
-	fun ParseValue(var self) -> ^WireJson ! String {
+	fun ParseValue(var self, depth: I64) -> ^WireJson ! String {
 		self.SkipWs()
 		match self.Peek() {
 			.None => .Err("web-api: unexpected end of JSON")
@@ -258,8 +260,18 @@ def WireJsonParser {
 					}
 					return .Ok(box WireJson.Str(s))
 				}
-				if b == b'[' { return self.ParseArray() }
-				if b == b'{' { return self.ParseObject() }
+				if b == b'[' {
+					if depth >= JSON_MAX_DEPTH {
+						return .Err("web-api: JSON nesting depth exceeds 64")
+					}
+					return self.ParseArray(depth + 1)
+				}
+				if b == b'{' {
+					if depth >= JSON_MAX_DEPTH {
+						return .Err("web-api: JSON nesting depth exceeds 64")
+					}
+					return self.ParseObject(depth + 1)
+				}
 				if b == b'-' || b >= b'0' && b <= b'9' { return self.ParseNumber() }
 				.Err("web-api: unexpected JSON token")
 			}
@@ -490,7 +502,7 @@ def WireJsonParser {
 		.Ok(box WireJson.Float(f))
 	}
 
-	fun ParseArray(var self) -> ^WireJson ! String {
+	fun ParseArray(var self, depth: I64) -> ^WireJson ! String {
 		self.pos += 1
 		var items: List[^WireJson] = []
 		self.SkipWs()
@@ -499,7 +511,7 @@ def WireJsonParser {
 			return .Ok(box WireJson.Arr(items))
 		}
 		for true {
-			let v = match self.ParseValue() {
+			let v = match self.ParseValue(depth) {
 				.Ok(val) => val
 				.Err(e) => return .Err(e)
 			}
@@ -519,7 +531,7 @@ def WireJsonParser {
 		.Ok(box WireJson.Arr(items))
 	}
 
-	fun ParseObject(var self) -> ^WireJson ! String {
+	fun ParseObject(var self, depth: I64) -> ^WireJson ! String {
 		self.pos += 1
 		var fields: List[WireJsonField] = []
 		self.SkipWs()
@@ -538,7 +550,7 @@ def WireJsonParser {
 				return .Err("web-api: expected ':' in JSON object")
 			}
 			self.pos += 1
-			let val = match self.ParseValue() {
+			let val = match self.ParseValue(depth) {
 				.Ok(v) => v
 				.Err(e) => return .Err(e)
 			}
@@ -561,7 +573,7 @@ def WireJsonParser {
 
 fun ParseWireJson(src: String) -> ^WireJson ! String {
 	var p = WireJsonParser{ src: src; pos: 0 }
-	let v = match p.ParseValue() {
+	let v = match p.ParseValue(0) {
 		.Ok(val) => val
 		.Err(e) => return .Err(e)
 	}
