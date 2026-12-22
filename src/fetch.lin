@@ -105,20 +105,20 @@ fun DecodeHttpHeadersJson(root: WireJson) -> List[HttpHeader] {
 	var headers: List[HttpHeader] = []
 	match WireObjGet(root, "headers") {
 		.Some(hv) => {
-			match *hv {
+			match hv {
 				.Arr(items) => {
 					var i = 0
 					for i < items.Len() {
-						let item = *items[i]
+						let item = items[i]
 						let hn = match WireObjGet(item, "name") {
-							.Some(v) => match WireAsString(*v) {
+							.Some(v) => match WireAsString(v) {
 								.Some(s) => s
 								.None => ""
 							}
 							.None => ""
 						}
 						let val = match WireObjGet(item, "value") {
-							.Some(v) => match WireAsString(*v) {
+							.Some(v) => match WireAsString(v) {
 								.Some(s) => s
 								.None => ""
 							}
@@ -141,7 +141,7 @@ fun DecodeHttpHeadersJson(root: WireJson) -> List[HttpHeader] {
 fun DecodeWireBodyBytes(root: WireJson) -> List[U8] ! String {
 	match WireObjGet(root, "bodyBase64") {
 		.Some(bv) => {
-			match WireAsString(*bv) {
+			match WireAsString(bv) {
 				.Some(b64) => Base64DecodeBytes(b64)
 				.None => .Ok([])
 			}
@@ -149,7 +149,7 @@ fun DecodeWireBodyBytes(root: WireJson) -> List[U8] ! String {
 		.None => {
 			match WireObjGet(root, "body") {
 				.Some(bv2) => {
-					match WireAsString(*bv2) {
+					match WireAsString(bv2) {
 						.Some(txt) => .Ok(StringToBytes(txt))
 						.None => .Ok([])
 					}
@@ -295,7 +295,8 @@ def FetchRequest {
 	/// Serializes this request into JSON for the JS `fetch()` bridge.
 
 	pub fun EncodeJson(self) -> String {
-		let sb = StringBuilder.New()
+		let b64Cap = (self.body.Len() + 2) / 3 * 4
+		let sb = StringBuilder.WithCapacity(self.url.Len() + b64Cap + self.headers.Len() * 48 + 96)
 		sb.Append("{\"url\":")
 		AppendJsonString(sb, self.url)
 		AppendJsonKeyStr(sb, "method", self.method.ToString())
@@ -312,21 +313,21 @@ def FetchRequest {
 
 	pub fun DecodeJson(raw: String) -> FetchRequest ! String {
 		let root = match ParseWireJson(raw) {
-			.Ok(v) => *v
+			.Ok(v) => v
 			.Err(e) => return .Err(e)
 		}
 		let urlVal = match WireObjGet(root, "url") {
 			.Some(v) => v
 			.None => return .Err("web-api: FetchRequest missing 'url'")
 		}
-		let url = match WireAsString(*urlVal) {
+		let url = match WireAsString(urlVal) {
 			.Some(s) => s
 			.None => return .Err("web-api: FetchRequest 'url' must be string")
 		}
 		var method = HttpMethod.Get
 		match WireObjGet(root, "method") {
 			.Some(mv) => {
-				match WireAsString(*mv) {
+				match WireAsString(mv) {
 					.Some(ms) => {
 						method = match HttpMethod.Parse(ms) {
 							.Ok(m) => m
@@ -346,7 +347,7 @@ def FetchRequest {
 		var creds = CredentialsMode.SameOrigin
 		match WireObjGet(root, "credentials") {
 			.Some(cv) => {
-				match WireAsString(*cv) {
+				match WireAsString(cv) {
 					.Some(cs) => {
 						creds = match CredentialsMode.Parse(cs) {
 							.Ok(c) => c
@@ -361,7 +362,7 @@ def FetchRequest {
 		var timeoutMs: I64 = DEFAULT_FETCH_TIMEOUT_MS
 		match WireObjGet(root, "timeoutMs") {
 			.Some(tv) => {
-				match WireAsI64(*tv) {
+				match WireAsI64(tv) {
 					.Some(n) => {
 						timeoutMs = n
 					}
@@ -490,7 +491,8 @@ def FetchResponse {
 	/// Encodes this `FetchResponse` as a JSON wire payload.
 
 	pub fun EncodeJson(self) -> String {
-		let sb = StringBuilder.New()
+		let b64Cap = (self.body.Len() + 2) / 3 * 4
+		let sb = StringBuilder.WithCapacity(b64Cap + self.statusText.Len() + self.error.Len() + self.headers.Len() * 48 + 96)
 		sb.Append("{\"status\":")
 		sb.AppendI64(self.status)
 		AppendJsonKeyStr(sb, "statusText", self.statusText)
@@ -507,21 +509,21 @@ def FetchResponse {
 
 	pub fun DecodeJson(raw: String) -> FetchResponse ! String {
 		let root = match ParseWireJson(raw) {
-			.Ok(v) => *v
+			.Ok(v) => v
 			.Err(e) => return .Err(e)
 		}
 		let statusVal = match WireObjGet(root, "status") {
 			.Some(v) => v
 			.None => return .Err("web-api: FetchResponse missing 'status'")
 		}
-		let status = match WireAsI64(*statusVal) {
+		let status = match WireAsI64(statusVal) {
 			.Some(n) => n
 			.None => return .Err("web-api: FetchResponse 'status' must be integer")
 		}
 		var statusText = ""
 		match WireObjGet(root, "statusText") {
 			.Some(v) => {
-				match WireAsString(*v) {
+				match WireAsString(v) {
 					.Some(s) => {
 						statusText = s
 					}
@@ -533,7 +535,7 @@ def FetchResponse {
 		var ok = status >= 200 && status < 300
 		match WireObjGet(root, "ok") {
 			.Some(v) => {
-				match WireAsBool(*v) {
+				match WireAsBool(v) {
 					.Some(b) => {
 						ok = b
 					}
@@ -545,7 +547,7 @@ def FetchResponse {
 		var error = ""
 		match WireObjGet(root, "error") {
 			.Some(v) => {
-				match WireAsString(*v) {
+				match WireAsString(v) {
 					.Some(s) => {
 						error = s
 					}

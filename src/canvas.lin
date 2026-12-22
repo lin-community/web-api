@@ -245,7 +245,7 @@ fun AppendCanvasCommandsJson(sb: StringBuilder, cmds: List[CanvasCommand]) {
 
 /// Encodes a list of `CanvasCommand` operations as a compact JSON array.
 pub fun EncodeCanvasCommandsJson(cmds: List[CanvasCommand]) -> String {
-	let sb = StringBuilder.New()
+	let sb = StringBuilder.WithCapacity(cmds.Len() * 64 + 2)
 	AppendCanvasCommandsJson(sb, cmds)
 	sb.Build()
 }
@@ -404,12 +404,8 @@ def Canvas2D {
 	/// Returns a copy of queued commands without clearing the buffer.
 
 	pub fun Commands(self) -> List[CanvasCommand] {
-		var out: List[CanvasCommand] = []
-		var i = 0
-		for i < self.commands.Len() {
-			out.Push(self.commands[i])
-			i += 1
-		}
+		var out = List[CanvasCommand].WithCapacity(self.commands.Len())
+		out.AppendSlice(self.commands.AsSlice())
 		out
 	}
 
@@ -422,7 +418,7 @@ def Canvas2D {
 	/// Encodes a `{ "canvasId", "width", "height", "commands": [...] }` JSON envelope.
 
 	pub fun EncodeJson(self) -> String {
-		let sb = StringBuilder.New()
+		let sb = StringBuilder.WithCapacity(self.canvasId.Len() + self.commands.Len() * 64 + 64)
 		sb.Append("{\"canvasId\":")
 		AppendJsonString(sb, self.canvasId)
 		AppendJsonKeyI64(sb, "width", self.width)

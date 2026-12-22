@@ -131,7 +131,7 @@ fun WriteDomCommandJson(sb: StringBuilder, cmd: DomCommand) {
 
 /// Encodes a list of `DomCommand` values into a compact JSON array for the JS host bridge.
 pub fun EncodeDomCommandsJson(cmds: List[DomCommand]) -> String {
-	let sb = StringBuilder.New()
+	let sb = StringBuilder.WithCapacity(cmds.Len() * 64 + 2)
 	sb.AppendByte(b'[')
 	var i = 0
 	for i < cmds.Len() {
@@ -260,12 +260,8 @@ def DomDocument {
 	/// Returns a snapshot of queued commands without clearing the queue.
 
 	pub fun Commands(self) -> List[DomCommand] {
-		var out: List[DomCommand] = []
-		var i = 0
-		for i < self.commands.Len() {
-			out.Push(self.commands[i])
-			i += 1
-		}
+		var out = List[DomCommand].WithCapacity(self.commands.Len())
+		out.AppendSlice(self.commands.AsSlice())
 		out
 	}
 
@@ -448,9 +444,7 @@ fun HasClassToken(classAttr: String, target: String) -> Bool {
 		for i < n && classAttr.ByteAt(i) != b' ' && classAttr.ByteAt(i) != b'\t' && classAttr.ByteAt(i) != b'\n' {
 			i += 1
 		}
-		if i - start == target.Len() && classAttr.Slice(start, i) == target {
-			return true
-		}
+		if i - start == target.Len() && classAttr[start..i] == target { return true }
 	}
 	false
 }
@@ -884,11 +878,11 @@ def MockDomHost {
 		if node.isText || selector.Len() == 0 { return false }
 		let first = selector.ByteAt(0)
 		if first == b'#' {
-			let targetId = selector.Slice(1, selector.Len())
+			let targetId = selector[1..selector.Len()]
 			return FindEntry(node.attrs, "id") == .Some(targetId)
 		}
 		if first == b'.' {
-			let targetCls = selector.Slice(1, selector.Len())
+			let targetCls = selector[1..selector.Len()]
 			return match FindEntry(node.attrs, "class") {
 				.Some(cls) => HasClassToken(cls, targetCls)
 				.None => false
@@ -920,7 +914,7 @@ def MockDomHost {
 	pub fun QuerySelector(self, selector: String) -> ?ElementId {
 		if selector.Len() == 0 { return .None }
 		if selector.ByteAt(0) == b'#' {
-			return self.GetElementById(selector.Slice(1, selector.Len()))
+			return self.GetElementById(selector[1..selector.Len()])
 		}
 		var out: List[ElementId] = []
 		self.QuerySubtree(0, selector, true, var out)

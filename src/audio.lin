@@ -152,7 +152,7 @@ fun AppendAudioCommandsJson(sb: StringBuilder, cmds: List[AudioCommand]) {
 
 /// Encodes a list of `AudioCommand` items into a compact JSON array.
 pub fun EncodeAudioCommandsJson(cmds: List[AudioCommand]) -> String {
-	let sb = StringBuilder.New()
+	let sb = StringBuilder.WithCapacity(cmds.Len() * 64 + 2)
 	AppendAudioCommandsJson(sb, cmds)
 	sb.Build()
 }
@@ -254,12 +254,8 @@ def AudioGraph {
 	/// Returns a copy of queued audio commands.
 
 	pub fun Commands(self) -> List[AudioCommand] {
-		var out: List[AudioCommand] = []
-		var i = 0
-		for i < self.commands.Len() {
-			out.Push(self.commands[i])
-			i += 1
-		}
+		var out = List[AudioCommand].WithCapacity(self.commands.Len())
+		out.AppendSlice(self.commands.AsSlice())
 		out
 	}
 
@@ -272,7 +268,7 @@ def AudioGraph {
 	/// Encodes the graph envelope `{ "sampleRate", "commands": [...] }` as JSON.
 
 	pub fun EncodeJson(self) -> String {
-		let sb = StringBuilder.New()
+		let sb = StringBuilder.WithCapacity(self.commands.Len() * 64 + 64)
 		sb.Append("{\"sampleRate\":")
 		sb.AppendI64(self.sampleRate)
 		sb.Append(",\"commands\":")
@@ -406,7 +402,7 @@ def PcmBuffer {
 	/// Quantizes floating-point samples into signed 16-bit little-endian PCM bytes.
 
 	pub fun ToInt16LeBytes(self) -> List[U8] {
-		var out: List[U8] = []
+		var out = List[U8].WithCapacity(self.samples.Len() * 2)
 		var i = 0
 		for i < self.samples.Len() {
 			let clamped = math.Clamp(self.samples[i], -1.0, 1.0)

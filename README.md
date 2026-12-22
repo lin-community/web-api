@@ -6,7 +6,7 @@ Pure-Lin browser Web APIs command protocol and JavaScript / WebAssembly host bri
 - **Cross-target ready** — compiles and passes unit tests identically on native, `--target wasm32-wasi`, `--target wasm32-none`, and `--target js`.
 - **Deterministic headless testing** — includes an in-memory `MockDomHost` with attribute/style/property storage, event bubbling, and HTML snapshot rendering.
 - **Browser ES module runtime** — ships `js/lin_web_api.mjs` executing DOM, Canvas 2D, Fetch, WebAudio, Storage, and Timer command batches directly in browsers.
-- **DOM sink hardening** — the JS DOM host rejects `innerHTML`, `outerHTML`, `srcdoc`, all `on*` event-handler properties/attributes, and `javascript:` / `vbscript:` / `data:text/html` URLs on `href`, `src`, `action`, `formAction`, and `xlink:href`.
+- **DOM sink hardening** — the JS DOM host rejects `innerHTML`, `outerHTML`, `srcdoc`, `__proto__` / `constructor` / `prototype` (prototype pollution), all `on*` event-handler properties/attributes, and `javascript:` / `vbscript:` / `data:text/html` / `data:application/xhtml+xml` / `data:image/svg+xml` URLs on `href`, `src`, `action`, `formAction`, `xlink:href`, and `data`.
 
 ## Installation
 

@@ -1,0 +1,44 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Bench
+fun BenchWireJsonRoundTrip(b: ^testing.Bench) {
+	let headers: List[HttpHeader] = [HttpHeader{ name: "Content-Type"; value: "application/json; charset=utf-8" }, HttpHeader{ name: "X-Request-Id"; value: "bench-req-001" }]
+	let resp = FetchResponse.New(200, "OK", headers, StringToBytes("{\"message\":\"hello \\uD83D\\uDE00\",\"items\":[1,2,3,4,5]}"))
+	let payload = resp.EncodeJson()
+	b.SetBytes(payload.Len())
+	b.Iter(() => {
+		let encoded = resp.EncodeJson()
+		let decoded = FetchResponse.DecodeJson(encoded)
+		b.Keep(decoded)
+	})
+}
+
+@Bench
+fun BenchDomEncodeJson(b: ^testing.Bench) {
+	var doc = DomDocument.New()
+	let root = doc.Root()
+	var i = 0
+	for i < 32 {
+		let item = doc.CreateElement("li")
+		doc.SetAttr(item, "class", "row item")
+		doc.SetText(item, "Entry")
+		doc.AppendChild(root, item)
+		i += 1
+	}
+	let sample = doc.EncodeJson()
+	b.SetBytes(sample.Len())
+	b.Iter(() => { b.Keep(doc.EncodeJson()) })
+}
+
+@Bench
+fun BenchBase64DecodeCanonical(b: ^testing.Bench) {
+	let raw = StringToBytes("{\"message\":\"hello world\",\"items\":[1,2,3,4,5,6,7,8]}")
+	let payload = Base64EncodeBytes(raw)
+	b.SetBytes(payload.Len())
+	b.Iter(() => {
+		let decoded = Base64DecodeBytes(payload)
+		b.Keep(decoded)
+	})
+}

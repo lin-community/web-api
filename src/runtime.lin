@@ -48,7 +48,7 @@ fun WriteStorageCommandJson(sb: StringBuilder, cmd: StorageCommand) {
 
 /// Encodes storage commands as a compact JSON array.
 pub fun EncodeStorageCommandsJson(cmds: List[StorageCommand]) -> String {
-	let sb = StringBuilder.New()
+	let sb = StringBuilder.WithCapacity(cmds.Len() * 64 + 2)
 	sb.AppendByte(b'[')
 	var i = 0
 	for i < cmds.Len() {
@@ -178,7 +178,7 @@ fun WriteTimerCommandJson(sb: StringBuilder, cmd: TimerCommand) {
 
 /// Encodes timer commands into a compact JSON array.
 pub fun EncodeTimerCommandsJson(cmds: List[TimerCommand]) -> String {
-	let sb = StringBuilder.New()
+	let sb = StringBuilder.WithCapacity(cmds.Len() * 64 + 2)
 	sb.AppendByte(b'[')
 	var i = 0
 	for i < cmds.Len() {
@@ -272,7 +272,7 @@ def TimerScheduler {
 
 /// Bundles DOM, Canvas2D, Audio, Storage, and Timer JSON command streams into a single host message.
 pub fun EncodeHostBatchJson(domJson: String, canvasJson: String, audioJson: String, storageJson: String, timerJson: String) -> String {
-	let sb = StringBuilder.New()
+	let sb = StringBuilder.WithCapacity(domJson.Len() + canvasJson.Len() + audioJson.Len() + storageJson.Len() + timerJson.Len() + 64)
 	sb.Append("{\"dom\":")
 	sb.Append(if domJson.Len() > 0 { domJson } else { "[]" })
 	sb.Append(",\"canvas\":")
