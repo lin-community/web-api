@@ -1,6 +1,6 @@
 [package]
 name = "web-api"
-version = "0.1.2"
+version = "0.1.3"
 lin = ">=0.20.0"
 entry = "src"
 description = "Pure-Lin browser Web APIs command protocol & JS/WASM host bridge for DOM, Canvas 2D, Fetch, WebAudio, Storage, and Timers."

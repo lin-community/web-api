@@ -53,6 +53,9 @@ jobs:
       - name: Test JS bridge
         run: node --test js/lin_web_api.test.mjs
 
+      - name: Fetch dependencies
+        run: lin fetch .
+
       - name: Format check
         run: lin fmt --check .
 

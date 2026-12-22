@@ -14,7 +14,7 @@ Add `web-api` to your `lin.toml`:
 
 ```toml
 [dependencies]
-web-api = "0.1.2"
+web-api = "0.1.3"
 ```
 
 ## Modules & Features
