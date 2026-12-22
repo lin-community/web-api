@@ -75,11 +75,11 @@ fun AsciiLower(s: String) -> String {
 // --- Base64 for Binary Payloads ---
 
 pub fun Base64EncodeBytes(data: List[U8]) -> String {
-	encoding.Base64Encode(BytesToString(data))
+	encoding.Base64Encode(data.AsSlice())
 }
 
 pub fun Base64DecodeBytes(s: String) -> List[U8] ! String {
-	// Normalize to standard alphabet and drop '=' anywhere so std.encoding preserves
+	// Normalize to URL-safe unpadded alphabet so std.encoding.Base64UrlDecode preserves
 	// web-api's permissive mixed-alphabet and padding/trailing behavior.
 	let sb = StringBuilder.New()
 	var i = 0
@@ -89,20 +89,19 @@ pub fun Base64DecodeBytes(s: String) -> List[U8] ! String {
 			i += 1
 			continue
 		}
-		if b == b'-' {
-			sb.AppendByte(b'+')
-		} else if b == b'_' {
-			sb.AppendByte(b'/')
+		if b == b'+' {
+			sb.AppendByte(b'-')
+		} else if b == b'/' {
+			sb.AppendByte(b'_')
 		} else {
 			sb.AppendByte(b)
 		}
 		i += 1
 	}
-	let decoded = match encoding.Base64Decode(sb.Build()) {
-		.Ok(v) => v
-		.Err(_) => return .Err("web-api: invalid base64 character")
+	match encoding.Base64UrlDecode(sb.Build()) {
+		.Ok(v) => .Ok(v)
+		.Err(_) => .Err("web-api: invalid base64 character")
 	}
-	.Ok(StringToBytes(decoded))
 }
 
 // --- JSON Encoding Helpers ---
