@@ -1,0 +1,207 @@
+# Lin Programming Language — LLM Reference (lin 0.21.0)
+
+> Auto-generated directly from the compiler's embedded prelude SSOT and source ASTs (`lin doc --format llms`).
+
+## Syntax & Anti-Hallucination Quick Reference
+- **Declarations**: `fun Name(a: I64, b: String) -> I64 { ... }`, `let x = 1` (immutable), `var y = 2` (mutable), `const N = 10`. Visibility: `pub`, `internal`, or private by default. No `fn`, `mut`, `:=`, or mandatory semicolons.
+- **Methods & Traits**: `def Point { pub fun Len(self) -> F64 { ... }; pub fun Move(var self, dx: F64) { ... } }` and `def Point: ToString { ... }` (use `def`, NOT `impl`).
+- **Types & Generics**: `I8/I16/I32/I64/I128/ISize`, `U8/U16/U32/U64/U128/USize`, `F16/F32/F64`, `Bool`, `Char`, `String`, `Unit` (`F16`/`I128`/`U128` are non-FFI-safe across `@Extern`/`@Export`). Generics use brackets: `List[T]`, `Map[K, V]`, `Set[T]`, `?T` (`Option[T]`), `T ! E` (`Result[T, E]`), `^T` (heap ref), `*T` (unsafe raw ptr).
+- **Literals & Strings**: list `[1, 2]`, map `["k": 1]`, empty map `[:]`, struct `Point{ x: 1; y: 2 }` (separate inline fields with `;` or newlines, NOT `,`), byte literal `b'a'`, string interpolation `"hi ${name}"`, multiline indent-stripped `"""..."""` (content begins on next line), and raw strings `#"no "escape""#` / `#"""..."""#`.
+- **Control Flow**: `if cond { ... } else { ... }`, `if let .Some(v) = opt { ... }`, `for x in xs { ... }`, `for cond { ... }` (NO `while` keyword), `match v { .Ok(x) => x; .Err(e) => ... }`, `defer { ... }`.
+- **Error Handling**: `Result[T, E]` is written `T ! E` with `.Ok(v)` / `.Err(e)`. Propagate errors with prefix `try expr` (NOT postfix `?`). Coalesce `?T` with `opt ?? fallback`.
+- **Concurrency**: `let tk = spawn { ... }; tk.Join()`, `Channel[T].New(cap)` (`ch <- v`, `<-ch`), `Mutex[T].New(init)` (`.With[R]((st) => ...)` / `.Get()` / `.Set(v)`).
+- **Attributes & Testing**: `@Test fun TestFoo(t: ^testing.Test)`, `@Bench fun BenchFoo(b: ^testing.Bench)`, `@Derive(.Ord, .ToString)`, `@When(BuildTarget.OS == .Windows)`, `@file:When(...)`, `@Embed("file")`, `@Extern("sym", abi: "c")`.
+- **Machine-Readable CLI**: `lin check --format json`, `lin build --format json`, `lin test --format json`, `lin inspect --format json`, `lin targets --format json`, `lin doc --format llms`, `lin mcp`.
+
+## Module `src`
+Pure-Lin WebAudio graph command protocol and PCM audio buffer helpers.
+- `pub enum OscillatorType { Sine Square Sawtooth Triangle }` — Periodic waveform type for `AudioGraph.CreateOscillator` and PCM synthesis.
+- `pub fun OscillatorType.ToString(self) -> String` — Returns the WebAudio API `OscillatorType` string (`"sine"`, `"square"`, `"sawtooth"`, `"triangle"`).
+- `pub enum BiquadFilterType { Lowpass Highpass Bandpass Lowshelf Highshelf Peaking Notch Allpass }` — Filter topology for `AudioGraph.CreateBiquadFilter`.
+- `pub fun BiquadFilterType.ToString(self) -> String` — Returns the WebAudio API `BiquadFilterType` string.
+- `pub struct AudioNodeId { pub id: I64 }` — Handle identifying a node in a browser `AudioContext` graph (`0` is `ctx.destination`).
+- `pub fun AudioNodeId.Destination() -> AudioNodeId` — Returns the destination output node handle (`AudioNodeId{ id: 0 }`).
+- `pub enum AudioCommand { CreateOscillator(I64, OscillatorType, F64) CreateGain(I64, F64) CreateBiquadFilter(I64, BiquadFilterType, F64, F64, F64) Connect(I64, I64) Disconnect(I64, I64) SetParam(I64, String, F64, F64) Start(I64, F64) Stop(I64, F64) Resume Suspend }` — Typed WebAudio command dispatched by `js/lin_web_api.mjs`.
+- `pub fun EncodeAudioCommandsJson(cmds: List[AudioCommand]) -> String` — Encodes a list of `AudioCommand` items into a compact JSON array.
+- `pub struct AudioGraph { pub sampleRate: I64 /* private fields */ }` — Declarative WebAudio node graph builder emitting command batches for the browser audio host.
+- `pub fun AudioGraph.New(sampleRate: I64) -> AudioGraph` — Creates a new `AudioGraph` targeting `sampleRate` (e.g. `44100` or `48000`).
+- `pub fun AudioGraph.Destination(self) -> AudioNodeId` — Returns the output destination node handle (`id = 0`).
+- `pub fun AudioGraph.CreateOscillator(var self, wave: OscillatorType, frequency: F64) -> AudioNodeId` — Allocates an oscillator node and queues `CreateOscillator`.
+- `pub fun AudioGraph.CreateGain(var self, gain: F64) -> AudioNodeId` — Allocates a gain node and queues `CreateGain`.
+- `pub fun AudioGraph.CreateBiquadFilter(var self, filterType: BiquadFilterType, frequency: F64, q: F64, gain: F64) -> AudioNodeId` — Allocates a biquad filter node and queues `CreateBiquadFilter`.
+- `pub fun AudioGraph.Connect(var self, from: AudioNodeId, to: AudioNodeId)` — Connects output of `from` to input of `to`.
+- `pub fun AudioGraph.Disconnect(var self, from: AudioNodeId, to: AudioNodeId)` — Disconnects `from` from `to`.
+- `pub fun AudioGraph.SetParam(var self, node: AudioNodeId, param: String, value: F64, atTime: F64)` — Schedules a parameter value update (`"frequency"`, `"gain"`, `"Q"`, `"detune"`) at `atTime` seconds.
+- `pub fun AudioGraph.Start(var self, node: AudioNodeId, whenSec: F64)` — Starts a source node (e.g. oscillator) at `whenSec` seconds.
+- `pub fun AudioGraph.Stop(var self, node: AudioNodeId, whenSec: F64)` — Stops a source node at `whenSec` seconds.
+- `pub fun AudioGraph.Resume(var self)` — Resumes the browser `AudioContext`.
+- `pub fun AudioGraph.Suspend(var self)` — Suspends the browser `AudioContext`.
+- `pub fun AudioGraph.CommandCount(self) -> I64` — Returns the number of queued audio commands.
+- `pub fun AudioGraph.Commands(self) -> List[AudioCommand]` — Returns a copy of queued audio commands.
+- `pub fun AudioGraph.Clear(var self)` — Clears all queued audio commands.
+- `pub fun AudioGraph.EncodeJson(self) -> String` — Encodes the graph envelope `{ "sampleRate", "commands": [...] }` as JSON.
+- `pub fun AudioGraph.DrainJson(var self) -> String` — Encodes queued commands to JSON and clears the queue.
+- `pub struct PcmBuffer { pub sampleRate: I64 pub channels: I64 pub samples: List[F64] }` — Interleaved floating-point PCM audio buffer (`[-1.0, 1.0]`) for offline DSP and WebAudio synthesis.
+- `pub fun PcmBuffer.New(sampleRate: I64, channels: I64, frames: I64) -> PcmBuffer` — Creates a silent `PcmBuffer` with `frames * channels` zeroed samples.
+- `pub fun PcmBuffer.GenerateWave(wave: OscillatorType, freqHz: F64, sampleRate: I64, numSamples: I64, amplitude: F64) -> PcmBuffer` — Generates a mono periodic waveform (`Sine`, `Square`, `Sawtooth`, `Triangle`).
+- `pub fun PcmBuffer.FrameCount(self) -> I64` — Returns the number of sample frames (`samples.Len() / channels`).
+- `pub fun PcmBuffer.Mix(self, other: PcmBuffer) -> PcmBuffer` — Mixes `self` and `other` sample-by-sample, clamping output to `[-1.0, 1.0]`.
+- `pub fun PcmBuffer.ApplyGain(var self, gain: F64)` — Scales all samples in place by `gain`.
+- `pub fun PcmBuffer.PeakAmplitude(self) -> F64` — Returns the peak absolute sample amplitude in the buffer.
+- `pub fun PcmBuffer.Rms(self) -> F64` — Returns the root-mean-square (RMS) amplitude of the buffer.
+- `pub fun PcmBuffer.ToInt16LeBytes(self) -> List[U8]` — Quantizes floating-point samples into signed 16-bit little-endian PCM bytes.
+- `pub fun PcmBuffer.FromInt16LeBytes(sampleRate: I64, channels: I64, bytes: List[U8]) -> Result[PcmBuffer,String]` — Decodes signed 16-bit little-endian PCM bytes back into a `PcmBuffer`.
+- `pub enum CanvasCommand { ClearRect(F64, F64, F64, F64) FillRect(F64, F64, F64, F64) StrokeRect(F64, F64, F64, F64) BeginPath ClosePath MoveTo(F64, F64) LineTo(F64, F64) Arc(F64, F64, F64, F64, F64, Bool) Fill Stroke FillText(String, F64, F64) SetFillStyle(String) SetStrokeStyle(String) SetLineWidth(F64) SetFont(String) Save Restore Translate(F64, F64) Rotate(F64) Scale(F64, F64) PutImageData(I64, I64, I64, I64, List[U8]) }` — Typed Canvas 2D drawing operation recorded by `Canvas2D`.
+- `pub fun EncodeCanvasCommandsJson(cmds: List[CanvasCommand]) -> String` — Encodes a list of `CanvasCommand` operations as a compact JSON array.
+- `pub struct Canvas2D { pub canvasId: String pub width: I64 pub height: I64 /* private fields */ }` — Immediate-mode Canvas 2D recorder emitting compact JSON or binary command streams for browsers.
+- `pub fun Canvas2D.New(canvasId: String, width: I64, height: I64) -> Canvas2D` — Creates a new `Canvas2D` recorder targeting a browser `<canvas>` element ID.
+- `pub fun Canvas2D.ClearRect(var self, x: F64, y: F64, w: F64, h: F64)` — Clears the rectangle `(x, y, w, h)` to transparent black.
+- `pub fun Canvas2D.FillRect(var self, x: F64, y: F64, w: F64, h: F64)` — Fills the rectangle `(x, y, w, h)` using the current fill style.
+- `pub fun Canvas2D.StrokeRect(var self, x: F64, y: F64, w: F64, h: F64)` — Strokes the outline of `(x, y, w, h)` using the current stroke style and line width.
+- `pub fun Canvas2D.BeginPath(var self)` — Begins a new vector path.
+- `pub fun Canvas2D.ClosePath(var self)` — Closes the current sub-path with a straight line to its start point.
+- `pub fun Canvas2D.MoveTo(var self, x: F64, y: F64)` — Moves the path cursor to `(x, y)`.
+- `pub fun Canvas2D.LineTo(var self, x: F64, y: F64)` — Connects the current point to `(x, y)` with a straight segment.
+- `pub fun Canvas2D.Arc(var self, x: F64, y: F64, radius: F64, startAngle: F64, endAngle: F64, counterclockwise: Bool)` — Adds a circular arc centered at `(x, y)`.
+- `pub fun Canvas2D.Fill(var self)` — Fills the current path.
+- `pub fun Canvas2D.Stroke(var self)` — Strokes the current path.
+- `pub fun Canvas2D.FillText(var self, text: String, x: F64, y: F64)` — Draws filled text at `(x, y)`.
+- `pub fun Canvas2D.SetFillStyle(var self, style: String)` — Sets the CSS color/style used for fill operations.
+- `pub fun Canvas2D.SetStrokeStyle(var self, style: String)` — Sets the CSS color/style used for stroke operations.
+- `pub fun Canvas2D.SetLineWidth(var self, width: F64)` — Sets the stroke line width in pixels.
+- `pub fun Canvas2D.SetFont(var self, font: String)` — Sets the CSS font specification (e.g. `"16px sans-serif"`).
+- `pub fun Canvas2D.Save(var self)` — Pushes the current canvas transformation & style state onto the stack.
+- `pub fun Canvas2D.Restore(var self)` — Pops the most recently saved canvas state from the stack.
+- `pub fun Canvas2D.Translate(var self, x: F64, y: F64)` — Translates the canvas origin by `(x, y)`.
+- `pub fun Canvas2D.Rotate(var self, angle: F64)` — Rotates the canvas coordinate system by `angle` radians.
+- `pub fun Canvas2D.Scale(var self, x: F64, y: F64)` — Scales the canvas coordinate system by `(x, y)`.
+- `pub fun Canvas2D.PutImageData(var self, x: I64, y: I64, width: I64, height: I64, rgba: List[U8])` — Blits raw RGBA pixel bytes (`width * height * 4` bytes) at integer offset `(x, y)`.
+- `pub fun Canvas2D.CommandCount(self) -> I64` — Returns the number of queued drawing commands.
+- `pub fun Canvas2D.Commands(self) -> List[CanvasCommand]` — Returns a copy of queued commands without clearing the buffer.
+- `pub fun Canvas2D.Clear(var self)` — Clears all queued drawing commands.
+- `pub fun Canvas2D.EncodeJson(self) -> String` — Encodes a `{ "canvasId", "width", "height", "commands": [...] }` JSON envelope.
+- `pub fun Canvas2D.DrainJson(var self) -> String` — Encodes queued commands to JSON and clears the queue.
+- `pub fun Canvas2D.EncodeBinary(self) -> List[U8]` — Encodes the command stream into a compact binary frame (`magic="LC2D"`, version=1).
+- `pub struct ElementId { pub id: I64 }` — Opaque handle identifying a DOM element or text node across the Lin/JS host bridge.
+- `pub fun ElementId.Root() -> ElementId` — Returns the root mount container (`ElementId{ id: 0 }`).
+- `pub fun ElementId.FromRaw(id: I64) -> ElementId` — Creates an `ElementId` from a raw numeric identifier.
+- `pub fun ElementId.IsValid(self) -> Bool` — Returns `true` if `self` refers to a valid non-negative node ID.
+- `pub fun ElementId.Equals(self, other: ElementId) -> Bool` — Returns `true` if two `ElementId` handles refer to the same node.
+- `pub enum DomCommand { CreateElement(I64, String) CreateText(I64, String) SetAttr(I64, String, String) RemoveAttr(I64, String) SetStyle(I64, String, String) SetText(I64, String) AppendChild(I64, I64) RemoveChild(I64, I64) ReplaceChild(I64, I64, I64) AddEventListener(I64, String, I64) RemoveEventListener(I64, String, I64) SetProperty(I64, String, String) }` — Wire command executed by the browser DOM host bridge (`js/lin_web_api.mjs`) or `MockDomHost`.
+- `pub fun EncodeDomCommandsJson(cmds: List[DomCommand]) -> String` — Encodes a list of `DomCommand` values into a compact JSON array for the JS host bridge.
+- `pub struct DomDocument { /* private fields */ }` — Records typed DOM mutation commands with monotonic `ElementId` and listener allocation.
+- `pub fun DomDocument.New() -> DomDocument` — Creates a new `DomDocument` anchored at `ElementId.Root()` (`id = 0`).
+- `pub fun DomDocument.Root(self) -> ElementId` — Returns the root mount container handle (`id = 0`).
+- `pub fun DomDocument.CreateElement(var self, tag: String) -> ElementId` — Allocates a new DOM element handle and queues `CreateElement`.
+- `pub fun DomDocument.CreateText(var self, text: String) -> ElementId` — Allocates a new DOM text node handle and queues `CreateText`.
+- `pub fun DomDocument.SetAttr(var self, el: ElementId, name: String, value: String)` — Queues `SetAttr` on `el`.
+- `pub fun DomDocument.RemoveAttr(var self, el: ElementId, name: String)` — Queues `RemoveAttr` on `el`.
+- `pub fun DomDocument.SetStyle(var self, el: ElementId, prop: String, value: String)` — Queues `SetStyle` on `el`.
+- `pub fun DomDocument.SetText(var self, el: ElementId, text: String)` — Queues `SetText` on `el`.
+- `pub fun DomDocument.AppendChild(var self, parent: ElementId, child: ElementId)` — Queues `AppendChild(parent, child)`.
+- `pub fun DomDocument.RemoveChild(var self, parent: ElementId, child: ElementId)` — Queues `RemoveChild(parent, child)`.
+- `pub fun DomDocument.ReplaceChild(var self, parent: ElementId, oldChild: ElementId, newChild: ElementId)` — Queues `ReplaceChild(parent, oldChild, newChild)`.
+- `pub fun DomDocument.AddEventListener(var self, el: ElementId, event: String) -> I64` — Allocates a listener ID and queues `AddEventListener`, returning the allocated listener ID.
+- `pub fun DomDocument.AddEventListenerWithId(var self, el: ElementId, event: String, listenerId: I64)` — Queues `AddEventListener` with a caller-provided listener ID.
+- `pub fun DomDocument.RemoveEventListener(var self, el: ElementId, event: String, listenerId: I64)` — Queues `RemoveEventListener` for `listenerId`.
+- `pub fun DomDocument.SetProperty(var self, el: ElementId, prop: String, value: String)` — Queues `SetProperty` on `el` (e.g. `value`, `checked`, `scrollTop`).
+- `pub fun DomDocument.CommandCount(self) -> I64` — Returns the number of currently queued commands.
+- `pub fun DomDocument.Commands(self) -> List[DomCommand]` — Returns a snapshot of queued commands without clearing the queue.
+- `pub fun DomDocument.TakeCommands(var self) -> List[DomCommand]` — Drains and returns all queued commands, resetting the queue to empty.
+- `pub fun DomDocument.Clear(var self)` — Clears all queued commands without resetting allocated node IDs.
+- `pub fun DomDocument.EncodeJson(self) -> String` — Encodes queued commands as a JSON array without clearing the queue.
+- `pub fun DomDocument.DrainJson(var self) -> String` — Encodes queued commands as a JSON array and clears the queue.
+- `pub struct DomAttrEntry { pub name: String pub value: String }` — Key-value pair stored on a `MockDomNode`.
+- `pub struct DomListenerEntry { pub event: String pub listenerId: I64 }` — Listener registration stored on a `MockDomNode`.
+- `pub struct DomEventRecord { pub targetId: I64 pub event: String pub listenerId: I64 pub payload: String }` — Record returned when dispatching a simulated event against `MockDomHost`.
+- `pub struct MockDomNode { pub id: I64 pub isText: Bool pub tag: String pub text: String pub parentId: I64 pub attrs: List[DomAttrEntry] pub styles: List[DomAttrEntry] pub props: List[DomAttrEntry] pub listeners: List[DomListenerEntry] pub children: List[I64] }` — In-memory DOM node managed by `MockDomHost`.
+- `pub struct DomEventRegistry { /* private fields */ }` — Reusable callback registry mapping DOM `listenerId` handles to event handlers without per-event closure allocation.
+- `pub fun DomEventRegistry.New() -> DomEventRegistry` — Creates an empty `DomEventRegistry`.
+- `pub fun DomEventRegistry.Register(var self, listenerId: I64, handler: Func(DomEventRecord)->Unit)` — Registers or replaces the callback associated with `listenerId`.
+- `pub fun DomEventRegistry.Unregister(var self, listenerId: I64)` — Removes the callback for `listenerId`.
+- `pub fun DomEventRegistry.Has(self, listenerId: I64) -> Bool` — Returns `true` if a callback is registered for `listenerId`.
+- `pub fun DomEventRegistry.Len(self) -> I64` — Returns the number of registered callbacks.
+- `pub fun DomEventRegistry.Clear(var self)` — Clears all registered callbacks.
+- `pub fun DomEventRegistry.Dispatch(self, rec: DomEventRecord) -> Bool` — Dispatches a single `DomEventRecord` to its registered callback, returning `true` if handled.
+- `pub struct MockDomHost { pub eventLog: List[DomEventRecord] /* private fields */ }` — Deterministic in-memory DOM host that executes `DomCommand` batches for headless tests.
+- `pub fun MockDomHost.New() -> MockDomHost` — Creates a new `MockDomHost` pre-populated with a `<div id="root">` node at `id = 0`.
+- `pub fun MockDomHost.ApplyOne(var self, cmd: DomCommand) -> Result[Unit,String]` — Applies a single `DomCommand` to the in-memory DOM tree.
+- `pub fun MockDomHost.Apply(var self, cmds: List[DomCommand]) -> Result[Unit,String]` — Applies a batch of `DomCommand` values in order.
+- `pub fun MockDomHost.ApplyDocument(var self, var doc: DomDocument) -> Result[Unit,String]` — Drains and applies all queued commands from `doc`.
+- `pub fun MockDomHost.GetNode(self, el: ElementId) -> Option[^MockDomNode]` — Looks up a node by `ElementId`.
+- `pub fun MockDomHost.GetAttr(self, el: ElementId, name: String) -> Option[String]` — Returns an attribute value on `el`, or `.None` if absent.
+- `pub fun MockDomHost.GetStyle(self, el: ElementId, prop: String) -> Option[String]` — Returns an inline style property on `el`, or `.None` if absent.
+- `pub fun MockDomHost.GetProperty(self, el: ElementId, prop: String) -> Option[String]` — Returns a JS DOM property on `el`, or `.None` if absent.
+- `pub fun MockDomHost.Children(self, el: ElementId) -> List[ElementId]` — Returns the ordered child `ElementId` handles of `el`.
+- `pub fun MockDomHost.Listeners(self, el: ElementId, event: String) -> List[I64]` — Returns all listener IDs registered on `el` for `event`.
+- `pub fun MockDomHost.DispatchEvent(var self, el: ElementId, event: String, payload: String) -> List[DomEventRecord]` — Simulates dispatching `event` on `el` (with bubbling up to root) and returns triggered records.
+- `pub fun MockDomHost.DispatchToRegistry(var self, el: ElementId, event: String, payload: String, registry: DomEventRegistry) -> I64` — Dispatches `event` on `el` with bubbling and invokes matching handlers in `registry`.
+- `pub fun MockDomHost.GetElementById(self, idAttr: String) -> Option[ElementId]` — Looks up an attached element by its `id` attribute using the O(1) internal cache.
+- `pub fun MockDomHost.QuerySelector(self, selector: String) -> Option[ElementId]` — Finds the first attached element matching `#id`, `.class`, or `tag` selector (cached O(1) for `#id`).
+- `pub fun MockDomHost.QuerySelectorAll(self, selector: String) -> List[ElementId]` — Finds all attached elements matching `#id`, `.class`, or `tag` selector in document order.
+- `pub fun MockDomHost.TextContent(self, el: ElementId) -> String` — Recursively collects text content under `el`.
+- `pub fun MockDomHost.ToHtml(self, el: ElementId) -> String` — Renders the subtree rooted at `el` to an HTML string for assertions and snapshots.
+- `pub enum HttpMethod { Get Post Put Patch Delete Head Options }` — Standard HTTP request method for `FetchRequest`.
+- `pub fun HttpMethod.ToString(self) -> String` — Returns the uppercase HTTP method token (e.g. `"GET"`, `"POST"`).
+- `pub fun HttpMethod.Parse(s: String) -> Result[HttpMethod,String]` — Parses an HTTP method string (case-insensitive).
+- `pub enum CredentialsMode { Omit SameOrigin Include }` — Fetch API credentials mode (`omit`, `same-origin`, `include`).
+- `pub fun CredentialsMode.ToString(self) -> String` — Returns the Fetch specification string for this credentials mode.
+- `pub fun CredentialsMode.Parse(s: String) -> Result[CredentialsMode,String]` — Parses a Fetch credentials mode string.
+- `pub struct HttpHeader { pub name: String pub value: String }` — An HTTP header name-value pair.
+- `pub struct FetchRequest { pub url: String pub method: HttpMethod pub headers: List[HttpHeader] pub body: List[U8] pub credentials: CredentialsMode pub timeoutMs: I64 }` — Serializable HTTP request passed across the JS `fetch()` host bridge.
+- `pub fun FetchRequest.New(method: HttpMethod, url: String) -> FetchRequest` — Creates a `FetchRequest` with default `same-origin` credentials and `30000` ms timeout.
+- `pub fun FetchRequest.Get(url: String) -> FetchRequest` — Creates a `GET` request for `url`.
+- `pub fun FetchRequest.Post(url: String, bodyText: String) -> FetchRequest` — Creates a `POST` request with a UTF-8 string body.
+- `pub fun FetchRequest.PostJson(url: String, jsonBody: String) -> FetchRequest` — Creates a `POST` request with `Content-Type: application/json` and a JSON string body.
+- `pub fun FetchRequest.WithHeader(self, name: String, value: String) -> FetchRequest` — Appends or replaces an HTTP header on the request and returns the updated request.
+- `pub fun FetchRequest.WithBodyBytes(self, body: List[U8]) -> FetchRequest` — Sets the raw binary request body.
+- `pub fun FetchRequest.WithBodyText(self, text: String) -> FetchRequest` — Sets the request body from a UTF-8 string.
+- `pub fun FetchRequest.WithCredentials(self, mode: CredentialsMode) -> FetchRequest` — Sets the Fetch credentials policy (`omit`, `same-origin`, `include`).
+- `pub fun FetchRequest.WithTimeoutMs(self, timeoutMs: I64) -> FetchRequest` — Sets the request timeout in milliseconds (`0` disables timeout).
+- `pub fun FetchRequest.Header(self, name: String) -> Option[String]` — Looks up a header value by case-insensitive name.
+- `pub fun FetchRequest.EncodeJson(self) -> String` — Serializes this request into JSON for the JS `fetch()` bridge.
+- `pub fun FetchRequest.DecodeJson(raw: String) -> Result[FetchRequest,String]` — Decodes a `FetchRequest` from JSON produced by `EncodeJson()` or the JS bridge.
+- `pub fun FetchRequest.EncodeBinary(self) -> List[U8]` — Encodes this `FetchRequest` into a compact binary frame (`magic="LFRQ"`, version=1).
+- `pub fun FetchRequest.DecodeBinary(data: List[U8]) -> Result[FetchRequest,String]` — Decodes a `FetchRequest` from binary bytes produced by `EncodeBinary()`.
+- `pub struct FetchResponse { pub status: I64 pub statusText: String pub ok: Bool pub headers: List[HttpHeader] pub body: List[U8] pub error: String }` — Serializable HTTP response returned from the JS `fetch()` host bridge.
+- `pub fun FetchResponse.New(status: I64, statusText: String, headers: List[HttpHeader], body: List[U8]) -> FetchResponse` — Constructs a `FetchResponse`, automatically setting `ok = (status >= 200 && status < 300)`.
+- `pub fun FetchResponse.Text(self) -> String` — Returns the response body decoded as a UTF-8 string.
+- `pub fun FetchResponse.Bytes(self) -> List[U8]` — Returns a copy of the raw response body bytes.
+- `pub fun FetchResponse.Header(self, name: String) -> Option[String]` — Looks up a response header value using case-insensitive header name matching.
+- `pub fun FetchResponse.EncodeJson(self) -> String` — Encodes this `FetchResponse` as a JSON wire payload.
+- `pub fun FetchResponse.DecodeJson(raw: String) -> Result[FetchResponse,String]` — Decodes a `FetchResponse` from JSON returned by `js/lin_web_api.mjs`.
+- `pub fun FetchResponse.EncodeBinary(self) -> List[U8]` — Encodes this `FetchResponse` into a compact binary frame (`magic="LFRS"`, version=1).
+- `pub fun FetchResponse.DecodeBinary(data: List[U8]) -> Result[FetchResponse,String]` — Decodes a `FetchResponse` from binary bytes produced by `EncodeBinary()`.
+- `pub enum StorageArea { Local Session }` — Browser storage area (`localStorage` or `sessionStorage`).
+- `pub fun StorageArea.ToString(self) -> String` — Returns `"local"` or `"session"`.
+- `pub enum StorageCommand { SetItem(StorageArea, String, String) RemoveItem(StorageArea, String) Clear(StorageArea) }` — Command mutating browser `localStorage` or `sessionStorage`.
+- `pub fun EncodeStorageCommandsJson(cmds: List[StorageCommand]) -> String` — Encodes storage commands as a compact JSON array.
+- `pub struct WebStorage { pub area: StorageArea /* private fields */ }` — Dual-mode Web Storage mirror that tracks local values in memory while emitting JS host commands.
+- `pub fun WebStorage.New(area: StorageArea) -> WebStorage` — Creates a `WebStorage` handle backed by an in-memory mirror.
+- `pub fun WebStorage.SetItem(var self, key: String, value: String)` — Stores `key -> value` locally and queues a `SetItem` host command.
+- `pub fun WebStorage.GetItem(self, key: String) -> Option[String]` — Reads the current mirrored value for `key`.
+- `pub fun WebStorage.RemoveItem(var self, key: String)` — Removes `key` locally and queues a `RemoveItem` host command.
+- `pub fun WebStorage.Clear(var self)` — Clears all keys locally and queues a `Clear` host command.
+- `pub fun WebStorage.Len(self) -> I64` — Returns the number of stored keys in the local mirror.
+- `pub fun WebStorage.CommandCount(self) -> I64` — Returns the number of queued host commands.
+- `pub fun WebStorage.EncodeJson(self) -> String` — Encodes queued commands as JSON without clearing the queue.
+- `pub fun WebStorage.DrainJson(var self) -> String` — Encodes queued commands as JSON and clears the queue.
+- `pub enum TimerCommand { SetTimeout(I64, I64) ClearTimeout(I64) SetInterval(I64, I64) ClearInterval(I64) RequestAnimationFrame(I64) CancelAnimationFrame(I64) }` — Browser timer and `requestAnimationFrame` scheduling commands.
+- `pub fun EncodeTimerCommandsJson(cmds: List[TimerCommand]) -> String` — Encodes timer commands into a compact JSON array.
+- `pub struct TimerScheduler { /* private fields */ }` — Allocates timer and animation frame handles and queues commands for the browser event loop.
+- `pub fun TimerScheduler.New() -> TimerScheduler` — Creates a new `TimerScheduler`.
+- `pub fun TimerScheduler.SetTimeout(var self, delayMs: I64) -> I64` — Queues `setTimeout` and returns the allocated timer handle.
+- `pub fun TimerScheduler.ClearTimeout(var self, timerId: I64)` — Queues `clearTimeout` for `timerId`.
+- `pub fun TimerScheduler.SetInterval(var self, intervalMs: I64) -> I64` — Queues `setInterval` and returns the allocated interval handle.
+- `pub fun TimerScheduler.ClearInterval(var self, timerId: I64)` — Queues `clearInterval` for `timerId`.
+- `pub fun TimerScheduler.RequestAnimationFrame(var self) -> I64` — Queues `requestAnimationFrame` and returns the allocated frame handle.
+- `pub fun TimerScheduler.CancelAnimationFrame(var self, frameId: I64)` — Queues `cancelAnimationFrame` for `frameId`.
+- `pub fun TimerScheduler.CommandCount(self) -> I64` — Returns the number of queued timer commands.
+- `pub fun TimerScheduler.EncodeJson(self) -> String` — Encodes queued timer commands to JSON without clearing the queue.
+- `pub fun TimerScheduler.DrainJson(var self) -> String` — Encodes queued timer commands to JSON and clears the queue.
+- `pub fun EncodeHostBatchJson(domJson: String, canvasJson: String, audioJson: String, storageJson: String, timerJson: String) -> String` — Bundles DOM, Canvas2D, Audio, Storage, and Timer JSON command streams into a single host message.
+- `pub fun StringToBytes(s: String) -> List[U8]`
+- `pub fun BytesToString(bytes: List[U8]) -> String`
+- `pub fun Base64EncodeBytes(data: List[U8]) -> String`
+- `pub fun Base64DecodeBytes(s: String) -> Result[List[U8],String]`
+
