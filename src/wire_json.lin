@@ -1,0 +1,448 @@
+//! Lightweight JSON parser for browser wire requests and responses.
+
+import core.math
+
+struct WireJsonField {
+	key: String
+	val: WireJson
+}
+
+enum WireJson {
+	Null
+	Bool(Bool)
+	Int(I64)
+	Float(F64)
+	Str(String)
+	Arr(List[WireJson])
+	Obj(List[WireJsonField])
+}
+
+struct WireJsonParser {
+	src: String
+	pos: I64
+}
+
+def WireJsonParser {
+	@NoGC
+	fun SkipWs(var self) {
+		for self.pos < self.src.Len() {
+			let b = self.src.ByteAt(self.pos)
+			if b == b' ' || b == b'\t' || b == b'\n' || b == b'\r' {
+				self.pos += 1
+			} else {
+				break
+			}
+		}
+	}
+
+	fun Peek(self) -> ?U8 {
+		if self.pos >= self.src.Len() { return .None }
+		.Some(self.src.ByteAt(self.pos))
+	}
+
+	fun ParseValue(var self, depth: I64) -> WireJson ! WebApiError {
+		self.SkipWs()
+		match self.Peek() {
+			.None => .Err(WebApiError.New(.Parse, "web-api: unexpected end of JSON"))
+			.Some(b) => {
+				if b == b'n' { return self.ParseNull() }
+				if b == b't' || b == b'f' { return self.ParseBool() }
+				if b == b'"' {
+					let s = match self.ParseString() {
+						.Ok(v) => v
+						.Err(e) => return .Err(e)
+					}
+					return .Ok(WireJson.Str(s))
+				}
+				if b == b'[' {
+					if depth >= JSON_MAX_DEPTH {
+						return .Err(WebApiError.New(.LimitExceeded, "web-api: JSON nesting depth exceeds 64"))
+					}
+					return self.ParseArray(depth + 1)
+				}
+				if b == b'{' {
+					if depth >= JSON_MAX_DEPTH {
+						return .Err(WebApiError.New(.LimitExceeded, "web-api: JSON nesting depth exceeds 64"))
+					}
+					return self.ParseObject(depth + 1)
+				}
+				if b == b'-' || b >= b'0' && b <= b'9' { return self.ParseNumber() }
+				.Err(WebApiError.New(.Parse, "web-api: unexpected JSON token"))
+			}
+		}
+	}
+
+	fun ParseNull(var self) -> WireJson ! WebApiError {
+		if self.pos + 4 <= self.src.Len() && self.src[self.pos..self.pos + 4] == "null" {
+			self.pos += 4
+			return .Ok(WireJson.Null)
+		}
+		.Err(WebApiError.New(.Parse, "web-api: invalid null literal"))
+	}
+
+	fun ParseBool(var self) -> WireJson ! WebApiError {
+		if self.pos + 4 <= self.src.Len() && self.src[self.pos..self.pos + 4] == "true" {
+			self.pos += 4
+			return .Ok(WireJson.Bool(true))
+		}
+		if self.pos + 5 <= self.src.Len() && self.src[self.pos..self.pos + 5] == "false" {
+			self.pos += 5
+			return .Ok(WireJson.Bool(false))
+		}
+		.Err(WebApiError.New(.Parse, "web-api: invalid boolean literal"))
+	}
+
+	@NoGC
+	fun ParseHexDigit(b: U8) -> I64 {
+		if b >= b'0' && b <= b'9' { return (b - b'0') as I64 }
+		if b >= b'a' && b <= b'f' { return (b - b'a') as I64 + 10 }
+		if b >= b'A' && b <= b'F' { return (b - b'A') as I64 + 10 }
+		-1
+	}
+
+	fun ParseHex4At(src: String, offset: I64) -> I64 ! WebApiError {
+		if offset + 4 > src.Len() {
+			return .Err(WebApiError.New(.Parse, "web-api: short \\u escape"))
+		}
+		var code: I64 = 0
+		var k = 0
+		for k < 4 {
+			let d = WireJsonParser.ParseHexDigit(src.ByteAt(offset + k))
+			if d < 0 {
+				return .Err(WebApiError.New(.Parse, "web-api: invalid hex in \\u escape"))
+			}
+			code = code << 4 | d
+			k += 1
+		}
+		.Ok(code)
+	}
+
+	fun AppendUtf8CodePoint(sb: StringBuilder, code: I64) {
+		if code < 0x80 {
+			sb.AppendByte(code as U8)
+		} else if code < 0x800 {
+			sb.AppendByte((0xC0 | code >> 6) as U8)
+			sb.AppendByte((0x80 | code & 0x3F) as U8)
+		} else if code < 0x10000 {
+			sb.AppendByte((0xE0 | code >> 12) as U8)
+			sb.AppendByte((0x80 | code >> 6 & 0x3F) as U8)
+			sb.AppendByte((0x80 | code & 0x3F) as U8)
+		} else {
+			sb.AppendByte((0xF0 | code >> 18) as U8)
+			sb.AppendByte((0x80 | code >> 12 & 0x3F) as U8)
+			sb.AppendByte((0x80 | code >> 6 & 0x3F) as U8)
+			sb.AppendByte((0x80 | code & 0x3F) as U8)
+		}
+	}
+
+	fun ParseString(var self) -> String ! WebApiError {
+		if self.Peek() != .Some(b'"') {
+			return .Err(WebApiError.New(.Parse, "web-api: expected '\"'"))
+		}
+		self.pos += 1
+		let n = self.src.Len()
+		let start = self.pos
+		var scan = start
+		for scan < n {
+			let b = self.src.ByteAt(scan)
+			if b == b'"' {
+				self.pos = scan + 1
+				return .Ok(self.src[start..scan])
+			}
+			if b == b'\\' { break }
+			scan += 1
+		}
+		if scan >= n {
+			return .Err(WebApiError.New(.Parse, "web-api: unterminated JSON string"))
+		}
+		let remaining = n - start
+		let sb = StringBuilder.WithCapacity(if remaining < 256 { remaining } else { 256 })
+		if scan > start {
+			sb.Append(self.src[start..scan])
+		}
+		self.pos = scan
+		for self.pos < self.src.Len() {
+			let b = self.src.ByteAt(self.pos)
+			self.pos += 1
+			if b == b'"' { return .Ok(sb.Build()) }
+			if b == b'\\' {
+				if self.pos >= self.src.Len() {
+					return .Err(WebApiError.New(.Parse, "web-api: unterminated escape sequence"))
+				}
+				let esc = self.src.ByteAt(self.pos)
+				self.pos += 1
+				if esc == b'"' {
+					sb.AppendByte(b'"')
+				} else if esc == b'\\' {
+					sb.AppendByte(b'\\')
+				} else if esc == b'/' {
+					sb.AppendByte(b'/')
+				} else if esc == b'n' {
+					sb.AppendByte(b'\n')
+				} else if esc == b'r' {
+					sb.AppendByte(b'\r')
+				} else if esc == b't' {
+					sb.AppendByte(b'\t')
+				} else if esc == b'b' {
+					sb.AppendByte(8)
+				} else if esc == b'f' {
+					sb.AppendByte(12)
+				} else if esc == b'u' {
+					let code = match WireJsonParser.ParseHex4At(self.src, self.pos) {
+						.Ok(v) => v
+						.Err(e) => return .Err(e)
+					}
+					self.pos += 4
+					if code >= UTF16_HIGH_SURROGATE_MIN && code <= UTF16_HIGH_SURROGATE_MAX {
+						if self.pos + 6 <= self.src.Len() && self.src.ByteAt(self.pos) == b'\\' && self.src.ByteAt(self.pos + 1) == b'u' {
+							let low = match WireJsonParser.ParseHex4At(self.src, self.pos + 2) {
+								.Ok(v) => v
+								.Err(e) => return .Err(e)
+							}
+							if low >= UTF16_LOW_SURROGATE_MIN && low <= UTF16_LOW_SURROGATE_MAX {
+								self.pos += 6
+								let cp = UTF16_SURROGATE_OFFSET + (code - UTF16_HIGH_SURROGATE_MIN << 10) + (low - UTF16_LOW_SURROGATE_MIN)
+								WireJsonParser.AppendUtf8CodePoint(sb, cp)
+							} else {
+								WireJsonParser.AppendUtf8CodePoint(sb, UNICODE_REPLACEMENT_CHAR)
+							}
+						} else {
+							WireJsonParser.AppendUtf8CodePoint(sb, UNICODE_REPLACEMENT_CHAR)
+						}
+					} else if code >= UTF16_LOW_SURROGATE_MIN && code <= UTF16_LOW_SURROGATE_MAX {
+						WireJsonParser.AppendUtf8CodePoint(sb, UNICODE_REPLACEMENT_CHAR)
+					} else {
+						WireJsonParser.AppendUtf8CodePoint(sb, code)
+					}
+				} else {
+					sb.AppendByte(esc)
+				}
+			} else {
+				sb.AppendByte(b)
+			}
+		}
+		.Err(WebApiError.New(.Parse, "web-api: unterminated JSON string"))
+	}
+
+	fun ParseNumber(var self) -> WireJson ! WebApiError {
+		var neg = false
+		if self.Peek() == .Some(b'-') {
+			neg = true
+			self.pos += 1
+		}
+		var intPart: I64 = 0
+		var intPartF: F64 = 0.0
+		var intOverflow = false
+		var digits = 0
+		for self.pos < self.src.Len() {
+			let b = self.src.ByteAt(self.pos)
+			if b >= b'0' && b <= b'9' {
+				let d = (b - b'0') as I64
+				intPartF = intPartF * 10.0 + d as F64
+				if !intOverflow {
+					if neg {
+						if intPart < I64_MIN_DIV10 || intPart == I64_MIN_DIV10 && d > 8 {
+							intOverflow = true
+						} else {
+							intPart = intPart * 10 - d
+						}
+					} else {
+						if intPart > I64_MAX_DIV10 || intPart == I64_MAX_DIV10 && d > 7 {
+							intOverflow = true
+						} else {
+							intPart = intPart * 10 + d
+						}
+					}
+				}
+				digits += 1
+				self.pos += 1
+			} else {
+				break
+			}
+		}
+		if digits == 0 {
+			return .Err(WebApiError.New(.Parse, "web-api: invalid number"))
+		}
+		var isFloat = false
+		var fracPart: F64 = 0.0
+		var fracDiv: F64 = 1.0
+		if self.Peek() == .Some(b'.') {
+			isFloat = true
+			self.pos += 1
+			for self.pos < self.src.Len() {
+				let b = self.src.ByteAt(self.pos)
+				if b >= b'0' && b <= b'9' {
+					fracPart = fracPart * 10.0 + (b - b'0') as I64 as F64
+					fracDiv *= 10.0
+					self.pos += 1
+				} else {
+					break
+				}
+			}
+		}
+		var expSign = 1
+		var expVal = 0
+		var hasExp = false
+		if self.Peek() == .Some(b'e') || self.Peek() == .Some(b'E') {
+			isFloat = true
+			hasExp = true
+			self.pos += 1
+			if self.Peek() == .Some(b'-') {
+				expSign = -1
+				self.pos += 1
+			} else if self.Peek() == .Some(b'+') {
+				self.pos += 1
+			}
+			var expDigits = 0
+			for self.pos < self.src.Len() {
+				let b = self.src.ByteAt(self.pos)
+				if b >= b'0' && b <= b'9' {
+					if expVal < JSON_MAX_EXPONENT_ABS {
+						expVal = expVal * 10 + (b - b'0') as I64
+					}
+					expDigits += 1
+					self.pos += 1
+				} else {
+					break
+				}
+			}
+			if expDigits == 0 {
+				return .Err(WebApiError.New(.Parse, "web-api: invalid exponent in number"))
+			}
+		}
+		if !isFloat {
+			if intOverflow {
+				return .Err(WebApiError.New(.Parse, "web-api: JSON integer overflow"))
+			}
+			return .Ok(WireJson.Int(intPart))
+		}
+		var f = intPartF + fracPart / fracDiv
+		if hasExp {
+			let signedExp = expSign * expVal
+			if signedExp != 0 {
+				f = f * math.Pow(10.0, signedExp as F64)
+			}
+		}
+		if neg {
+			f = -f
+		}
+		.Ok(WireJson.Float(f))
+	}
+
+	fun ParseArray(var self, depth: I64) -> WireJson ! WebApiError {
+		self.pos += 1
+		var items: List[WireJson] = []
+		self.SkipWs()
+		if self.Peek() == .Some(b']') {
+			self.pos += 1
+			return .Ok(WireJson.Arr(items))
+		}
+		for true {
+			let v = match self.ParseValue(depth) {
+				.Ok(val) => val
+				.Err(e) => return .Err(e)
+			}
+			items.Push(v)
+			self.SkipWs()
+			match self.Peek() {
+				.Some(b',') => {
+					self.pos += 1
+				}
+				.Some(b']') => {
+					self.pos += 1
+					return .Ok(WireJson.Arr(items))
+				}
+				_ => return .Err(WebApiError.New(.Parse, "web-api: expected ',' or ']' in JSON array"))
+			}
+		}
+		.Ok(WireJson.Arr(items))
+	}
+
+	fun ParseObject(var self, depth: I64) -> WireJson ! WebApiError {
+		self.pos += 1
+		var fields: List[WireJsonField] = []
+		self.SkipWs()
+		if self.Peek() == .Some(b'}') {
+			self.pos += 1
+			return .Ok(WireJson.Obj(fields))
+		}
+		for true {
+			self.SkipWs()
+			let key = match self.ParseString() {
+				.Ok(k) => k
+				.Err(e) => return .Err(e)
+			}
+			self.SkipWs()
+			if self.Peek() != .Some(b':') {
+				return .Err(WebApiError.New(.Parse, "web-api: expected ':' in JSON object"))
+			}
+			self.pos += 1
+			let val = match self.ParseValue(depth) {
+				.Ok(v) => v
+				.Err(e) => return .Err(e)
+			}
+			fields.Push(WireJsonField{ key: key; val: val })
+			self.SkipWs()
+			match self.Peek() {
+				.Some(b',') => {
+					self.pos += 1
+				}
+				.Some(b'}') => {
+					self.pos += 1
+					return .Ok(WireJson.Obj(fields))
+				}
+				_ => return .Err(WebApiError.New(.Parse, "web-api: expected ',' or '}' in JSON object"))
+			}
+		}
+		.Ok(WireJson.Obj(fields))
+	}
+}
+
+fun ParseWireJson(src: String) -> WireJson ! WebApiError {
+	var p = WireJsonParser{ src: src; pos: 0 }
+	let v = match p.ParseValue(0) {
+		.Ok(val) => val
+		.Err(e) => return .Err(e)
+	}
+	p.SkipWs()
+	if p.pos != src.Len() {
+		return .Err(WebApiError.New(.Parse, "web-api: trailing content after JSON value"))
+	}
+	.Ok(v)
+}
+
+fun WireObjGet(v: WireJson, key: String) -> ?WireJson {
+	match v {
+		.Obj(fields) => {
+			var i = 0
+			for i < fields.Len() {
+				if fields[i].key == key { return .Some(fields[i].val) }
+				i += 1
+			}
+			.None
+		}
+		_ => .None
+	}
+}
+
+fun WireAsString(v: WireJson) -> ?String {
+	match v {
+		.Str(s) => .Some(s)
+		_ => .None
+	}
+}
+
+fun WireAsI64(v: WireJson) -> ?I64 {
+	match v {
+		.Int(n) => .Some(n)
+		.Float(f) => .Some(f as I64)
+		_ => .None
+	}
+}
+
+fun WireAsBool(v: WireJson) -> ?Bool {
+	match v {
+		.Bool(b) => .Some(b)
+		_ => .None
+	}
+}

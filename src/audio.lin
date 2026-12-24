@@ -423,9 +423,9 @@ def PcmBuffer {
 
 	/// Decodes signed 16-bit little-endian PCM bytes back into a `PcmBuffer`.
 
-	pub fun FromInt16LeBytes(sampleRate: I64, channels: I64, bytes: List[U8]) -> PcmBuffer ! String {
+	pub fun FromInt16LeBytes(sampleRate: I64, channels: I64, bytes: List[U8]) -> PcmBuffer ! WebApiError {
 		if bytes.Len() % 2 != 0 {
-			return .Err("web-api: odd byte length for Int16 PCM buffer")
+			return .Err(WebApiError.New(.InvalidInput, "web-api: odd byte length for Int16 PCM buffer"))
 		}
 		var samples: List[F64] = []
 		var i = 0

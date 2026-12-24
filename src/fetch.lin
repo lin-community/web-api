@@ -1,4 +1,4 @@
-//! Pure-Lin browser Fetch API request/response model and JSON/binary wire codecs.
+//! Pure-Lin browser Fetch API HTTP types, `FetchRequest` model, and JSON/binary wire codecs.
 
 /// Standard HTTP request method for `FetchRequest`.
 pub enum HttpMethod {
@@ -27,7 +27,7 @@ def HttpMethod {
 
 	/// Parses an HTTP method string (case-insensitive).
 
-	pub fun Parse(s: String) -> HttpMethod ! String {
+	pub fun Parse(s: String) -> HttpMethod ! WebApiError {
 		let lower = AsciiLower(s)
 		if lower == "get" { return .Ok(.Get) }
 		if lower == "post" { return .Ok(.Post) }
@@ -36,7 +36,7 @@ def HttpMethod {
 		if lower == "delete" { return .Ok(.Delete) }
 		if lower == "head" { return .Ok(.Head) }
 		if lower == "options" { return .Ok(.Options) }
-		.Err("web-api: unknown HTTP method")
+		.Err(WebApiError.New(.InvalidInput, "web-api: unknown HTTP method"))
 	}
 }
 
@@ -59,12 +59,12 @@ def CredentialsMode {
 
 	/// Parses a Fetch credentials mode string.
 
-	pub fun Parse(s: String) -> CredentialsMode ! String {
+	pub fun Parse(s: String) -> CredentialsMode ! WebApiError {
 		let lower = AsciiLower(s)
 		if lower == "omit" { return .Ok(.Omit) }
 		if lower == "same-origin" { return .Ok(.SameOrigin) }
 		if lower == "include" { return .Ok(.Include) }
-		.Err("web-api: unknown credentials mode")
+		.Err(WebApiError.New(.InvalidInput, "web-api: unknown credentials mode"))
 	}
 }
 
@@ -138,7 +138,7 @@ fun DecodeHttpHeadersJson(root: WireJson) -> List[HttpHeader] {
 	headers
 }
 
-fun DecodeWireBodyBytes(root: WireJson) -> List[U8] ! String {
+fun DecodeWireBodyBytes(root: WireJson) -> List[U8] ! WebApiError {
 	match WireObjGet(root, "bodyBase64") {
 		.Some(bv) => {
 			match WireAsString(bv) {
@@ -170,7 +170,7 @@ fun WriteHttpHeadersBinary(var w: BinWriter, headers: List[HttpHeader]) {
 	}
 }
 
-fun ReadHttpHeadersBinary(var r: BinReader) -> List[HttpHeader] ! String {
+fun ReadHttpHeadersBinary(var r: BinReader) -> List[HttpHeader] ! WebApiError {
 	let hCount = match r.ReadU32Le() {
 		.Ok(v) => v
 		.Err(e) => return .Err(e)
@@ -311,18 +311,18 @@ def FetchRequest {
 
 	/// Decodes a `FetchRequest` from JSON produced by `EncodeJson()` or the JS bridge.
 
-	pub fun DecodeJson(raw: String) -> FetchRequest ! String {
+	pub fun DecodeJson(raw: String) -> FetchRequest ! WebApiError {
 		let root = match ParseWireJson(raw) {
 			.Ok(v) => v
 			.Err(e) => return .Err(e)
 		}
 		let urlVal = match WireObjGet(root, "url") {
 			.Some(v) => v
-			.None => return .Err("web-api: FetchRequest missing 'url'")
+			.None => return .Err(WebApiError.New(.Parse, "web-api: FetchRequest missing 'url'"))
 		}
 		let url = match WireAsString(urlVal) {
 			.Some(s) => s
-			.None => return .Err("web-api: FetchRequest 'url' must be string")
+			.None => return .Err(WebApiError.New(.Parse, "web-api: FetchRequest 'url' must be string"))
 		}
 		var method = HttpMethod.Get
 		match WireObjGet(root, "method") {
@@ -334,7 +334,7 @@ def FetchRequest {
 							.Err(e) => return .Err(e)
 						}
 					}
-					.None => return .Err("web-api: FetchRequest 'method' must be string")
+					.None => return .Err(WebApiError.New(.Parse, "web-api: FetchRequest 'method' must be string"))
 				}
 			}
 			.None => {}
@@ -397,7 +397,7 @@ def FetchRequest {
 
 	/// Decodes a `FetchRequest` from binary bytes produced by `EncodeBinary()`.
 
-	pub fun DecodeBinary(data: List[U8]) -> FetchRequest ! String {
+	pub fun DecodeBinary(data: List[U8]) -> FetchRequest ! WebApiError {
 		var r = BinReader.New(data)
 		match r.ExpectMagic(b'L', b'F', b'R', b'Q', WIRE_BIN_VERSION, "web-api: invalid FetchRequest binary header") {
 			.Ok(_) => {}
@@ -442,196 +442,6 @@ def FetchRequest {
 			body: body
 			credentials: creds
 			timeoutMs: timeoutMs
-		})
-	}
-}
-
-/// Serializable HTTP response returned from the JS `fetch()` host bridge.
-pub struct FetchResponse {
-	pub status: I64
-	pub statusText: String
-	pub ok: Bool
-	pub headers: List[HttpHeader]
-	pub body: List[U8]
-	/// Network/DNS/abort failure message reported by the JS host (empty for HTTP responses).
-	pub error: String = ""
-}
-
-def FetchResponse {
-	/// Constructs a `FetchResponse`, automatically setting `ok = (status >= 200 && status < 300)`.
-	pub fun New(status: I64, statusText: String, headers: List[HttpHeader], body: List[U8]) -> FetchResponse {
-		FetchResponse{
-			status: status
-			statusText: statusText
-			ok: status >= 200 && status < 300
-			headers: headers
-			body: body
-			error: ""
-		}
-	}
-
-	/// Returns the response body decoded as a UTF-8 string.
-
-	pub fun Text(self) -> String {
-		BytesToString(self.body)
-	}
-
-	/// Returns a copy of the raw response body bytes.
-
-	pub fun Bytes(self) -> List[U8] {
-		CloneBytes(self.body)
-	}
-
-	/// Looks up a response header value using case-insensitive header name matching.
-
-	pub fun Header(self, name: String) -> ?String {
-		FindHttpHeader(self.headers, name)
-	}
-
-	/// Encodes this `FetchResponse` as a JSON wire payload.
-
-	pub fun EncodeJson(self) -> String {
-		let b64Cap = (self.body.Len() + 2) / 3 * 4
-		let sb = StringBuilder.WithCapacity(b64Cap + self.statusText.Len() + self.error.Len() + self.headers.Len() * 48 + 96)
-		sb.Append("{\"status\":")
-		sb.AppendI64(self.status)
-		AppendJsonKeyStr(sb, "statusText", self.statusText)
-		AppendJsonKeyBool(sb, "ok", self.ok)
-		sb.Append(",\"headers\":")
-		AppendHttpHeadersJson(sb, self.headers)
-		AppendJsonKeyStr(sb, "bodyBase64", Base64EncodeBytes(self.body))
-		AppendJsonKeyStr(sb, "error", self.error)
-		sb.AppendByte(b'}')
-		sb.Build()
-	}
-
-	/// Decodes a `FetchResponse` from JSON returned by `js/lin_web_api.mjs`.
-
-	pub fun DecodeJson(raw: String) -> FetchResponse ! String {
-		let root = match ParseWireJson(raw) {
-			.Ok(v) => v
-			.Err(e) => return .Err(e)
-		}
-		let statusVal = match WireObjGet(root, "status") {
-			.Some(v) => v
-			.None => return .Err("web-api: FetchResponse missing 'status'")
-		}
-		let status = match WireAsI64(statusVal) {
-			.Some(n) => n
-			.None => return .Err("web-api: FetchResponse 'status' must be integer")
-		}
-		var statusText = ""
-		match WireObjGet(root, "statusText") {
-			.Some(v) => {
-				match WireAsString(v) {
-					.Some(s) => {
-						statusText = s
-					}
-					.None => {}
-				}
-			}
-			.None => {}
-		}
-		var ok = status >= 200 && status < 300
-		match WireObjGet(root, "ok") {
-			.Some(v) => {
-				match WireAsBool(v) {
-					.Some(b) => {
-						ok = b
-					}
-					.None => {}
-				}
-			}
-			.None => {}
-		}
-		var error = ""
-		match WireObjGet(root, "error") {
-			.Some(v) => {
-				match WireAsString(v) {
-					.Some(s) => {
-						error = s
-					}
-					.None => {}
-				}
-			}
-			.None => {}
-		}
-		let headers = DecodeHttpHeadersJson(root)
-		let body = match DecodeWireBodyBytes(root) {
-			.Ok(bs) => bs
-			.Err(e) => return .Err(e)
-		}
-		.Ok(FetchResponse{
-			status: status
-			statusText: statusText
-			ok: ok
-			headers: headers
-			body: body
-			error: error
-		})
-	}
-
-	/// Encodes this `FetchResponse` into a compact binary frame (`magic="LFRS"`, version=1).
-
-	pub fun EncodeBinary(self) -> List[U8] {
-		var w = BinWriter.New()
-		w.WriteMagic(b'L', b'F', b'R', b'S', WIRE_BIN_VERSION)
-		w.WriteI64Le(self.status)
-		w.WriteString(self.statusText)
-		w.WriteU8(if self.ok { 1 } else { 0 })
-		WriteHttpHeadersBinary(var w, self.headers)
-		w.WriteBytes(self.body)
-		w.WriteString(self.error)
-		w.buf
-	}
-
-	/// Decodes a `FetchResponse` from binary bytes produced by `EncodeBinary()`.
-
-	pub fun DecodeBinary(data: List[U8]) -> FetchResponse ! String {
-		var r = BinReader.New(data)
-		match r.ExpectMagic(b'L', b'F', b'R', b'S', WIRE_BIN_VERSION, "web-api: invalid FetchResponse binary header") {
-			.Ok(_) => {}
-			.Err(e) => return .Err(e)
-		}
-		let status = match r.ReadI64Le() {
-			.Ok(v) => v
-			.Err(e) => return .Err(e)
-		}
-		let statusText = match r.ReadString() {
-			.Ok(v) => v
-			.Err(e) => return .Err(e)
-		}
-		let okByte = match r.ReadU8() {
-			.Ok(v) => v
-			.Err(e) => return .Err(e)
-		}
-		let headers = match ReadHttpHeadersBinary(var r) {
-			.Ok(hs) => hs
-			.Err(e) => return .Err(e)
-		}
-		let body = match r.ReadBytes() {
-			.Ok(v) => v
-			.Err(e) => return .Err(e)
-		}
-		// Trailing `error` string is optional so frames written before it was added still decode.
-		// Only clean EOF immediately after the body means the field is absent; if bytes remain,
-		// a truncated or malformed trailing string must be reported as an error.
-		var error = ""
-		if r.pos < r.data.Len() {
-			match r.ReadString() {
-				.Ok(v) => {
-					error = v
-				}
-				.Err(e) => return .Err(e)
-			}
-		}
-		.Ok(FetchResponse{
-			status: status
-			statusText: statusText
-			ok: okByte != 0
-			headers: headers
-			body: body
-			error: error
 		})
 	}
 }

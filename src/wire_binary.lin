@@ -1,0 +1,140 @@
+//! Compact little-endian binary writer and reader for browser wire frames.
+
+import core.bits
+import core.mem
+
+struct BinWriter {
+	buf: List[U8]
+}
+
+def BinWriter {
+	fun New() -> BinWriter {
+		BinWriter{ buf: [] }
+	}
+
+	fun WriteU8(var self, v: U8) {
+		self.buf.Push(v)
+	}
+
+	fun WriteMagic(var self, m0: U8, m1: U8, m2: U8, m3: U8, ver: U8) {
+		self.buf.Push(m0)
+		self.buf.Push(m1)
+		self.buf.Push(m2)
+		self.buf.Push(m3)
+		self.buf.Push(ver)
+	}
+
+	fun WriteU32Le(var self, v: I64) {
+		// SAFETY: tmp is a 4-byte stack array fully overwritten by WriteU32LE before being read.
+		var tmp: Array[U8, 4] = unsafe mem.Uninit[Array[U8, 4]]()
+		// SAFETY: tmp holds 4 bytes and offset is 0, so WriteU32LE writes strictly in bounds.
+		unsafe {
+			bits.WriteU32LE(tmp.AsPtr(), 0, v as U32)
+		}
+		self.buf.AppendSlice(tmp.AsSlice())
+	}
+
+	fun WriteI64Le(var self, v: I64) {
+		// SAFETY: tmp is an 8-byte stack array fully overwritten by WriteU64LE before being read.
+		var tmp: Array[U8, 8] = unsafe mem.Uninit[Array[U8, 8]]()
+		// SAFETY: tmp holds 8 bytes and offset is 0, so WriteU64LE writes strictly in bounds.
+		unsafe {
+			bits.WriteU64LE(tmp.AsPtr(), 0, v as U64)
+		}
+		self.buf.AppendSlice(tmp.AsSlice())
+	}
+
+	fun WriteString(var self, s: String) {
+		self.WriteU32Le(s.Len())
+		self.buf.AppendSlice(s.Bytes())
+	}
+
+	fun WriteBytes(var self, data: List[U8]) {
+		self.WriteU32Le(data.Len())
+		self.buf.AppendSlice(data.AsSlice())
+	}
+
+	fun WriteF64Fixed(var self, v: F64) {
+		// Encodes F64 as IEEE-like lossless string frame for cross-target determinism
+		let sb = StringBuilder.WithCapacity(32)
+		AppendJsonF64(sb, v)
+		self.WriteString(sb.Build())
+	}
+}
+
+struct BinReader {
+	data: List[U8]
+	pos: I64
+}
+
+def BinReader {
+	fun New(data: List[U8]) -> BinReader {
+		BinReader{ data: data; pos: 0 }
+	}
+
+	fun ReadU8(var self) -> U8 ! WebApiError {
+		if self.pos >= self.data.Len() {
+			return .Err(WebApiError.New(.Parse, "web-api: unexpected EOF reading u8"))
+		}
+		let b = self.data[self.pos]
+		self.pos += 1
+		.Ok(b)
+	}
+
+	fun ExpectMagic(var self, m0: U8, m1: U8, m2: U8, m3: U8, ver: U8, errMsg: String) -> Unit ! WebApiError {
+		if self.pos + 5 > self.data.Len() {
+			return .Err(WebApiError.New(.Parse, "web-api: unexpected EOF reading binary header"))
+		}
+		let ok = self.data[self.pos] == m0 && self.data[self.pos + 1] == m1 && self.data[self.pos + 2] == m2 && self.data[self.pos + 3] == m3 && self.data[self.pos + 4] == ver
+		self.pos += 5
+		if !ok { return .Err(WebApiError.New(.Protocol, errMsg)) }
+		.Ok(.())
+	}
+
+	fun ReadU32Le(var self) -> I64 ! WebApiError {
+		match bits.ReadU32LE(self.data.AsSlice(), self.pos) {
+			.Some(v) => {
+				self.pos += 4
+				.Ok(v as I64)
+			}
+			.None => .Err(WebApiError.New(.Parse, "web-api: unexpected EOF reading u32"))
+		}
+	}
+
+	fun ReadI64Le(var self) -> I64 ! WebApiError {
+		match bits.ReadU64LE(self.data.AsSlice(), self.pos) {
+			.Some(v) => {
+				self.pos += 8
+				.Ok(v as I64)
+			}
+			.None => .Err(WebApiError.New(.Parse, "web-api: unexpected EOF reading i64"))
+		}
+	}
+
+	fun ReadString(var self) -> String ! WebApiError {
+		let n = match self.ReadU32Le() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		if n < 0 || self.pos + n > self.data.Len() {
+			return .Err(WebApiError.New(.Parse, "web-api: invalid string length in binary frame"))
+		}
+		let s = String.FromBytes(self.data.AsSlice()[self.pos..self.pos + n])
+		self.pos += n
+		.Ok(s)
+	}
+
+	fun ReadBytes(var self) -> List[U8] ! WebApiError {
+		let n = match self.ReadU32Le() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		if n < 0 || self.pos + n > self.data.Len() {
+			return .Err(WebApiError.New(.Parse, "web-api: invalid byte length in binary frame"))
+		}
+		let out = List[U8].WithCapacity(n)
+		out.AppendSlice(self.data.AsSlice()[self.pos..self.pos + n])
+		self.pos += n
+		.Ok(out)
+	}
+}

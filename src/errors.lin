@@ -1,0 +1,70 @@
+//! Structured error types for `web-api`.
+
+/// Error categories returned by `web-api` parsers, codecs, and mock hosts.
+pub enum WebApiErrorKind {
+	InvalidInput
+	Parse
+	LimitExceeded
+	NotFound
+	Protocol
+}
+
+def WebApiErrorKind: Eq, ToString {
+	pub fun Eq(self, other: WebApiErrorKind) -> Bool {
+		match self {
+			.InvalidInput => match other {
+				.InvalidInput => true
+				_ => false
+			}
+			.Parse => match other {
+				.Parse => true
+				_ => false
+			}
+			.LimitExceeded => match other {
+				.LimitExceeded => true
+				_ => false
+			}
+			.NotFound => match other {
+				.NotFound => true
+				_ => false
+			}
+			.Protocol => match other {
+				.Protocol => true
+				_ => false
+			}
+		}
+	}
+
+	pub fun ToString(self) -> String {
+		match self {
+			.InvalidInput => "invalid_input"
+			.Parse => "parse"
+			.LimitExceeded => "limit_exceeded"
+			.NotFound => "not_found"
+			.Protocol => "protocol"
+		}
+	}
+}
+
+/// Structured error value returned by fallible `web-api` operations.
+pub struct WebApiError {
+	pub kind: WebApiErrorKind
+	pub message: String
+}
+
+def WebApiError {
+	/// Creates a new `WebApiError` with the given `kind` and human-readable `message`.
+	pub fun New(kind: WebApiErrorKind, message: String) -> WebApiError {
+		WebApiError{ kind: kind; message: message }
+	}
+}
+
+def WebApiError: Eq, ToString {
+	pub fun Eq(self, other: WebApiError) -> Bool {
+		self.kind == other.kind && self.message == other.message
+	}
+
+	pub fun ToString(self) -> String {
+		self.kind.ToString() + ": " + self.message
+	}
+}

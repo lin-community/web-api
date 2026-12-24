@@ -73,7 +73,7 @@ let reqBin = req.EncodeBinary()  // 或供 WASM 线性内存使用的二进制�
 `executeLinFetch` 在网络、DNS、超时或请求中止时绝不会 reject，而是 resolve 为兼容 `FetchResponse` 的 JSON 错误载荷：
 `{ "status": 0, "statusText": "", "ok": false, "headers": [], "bodyBase64": "", "error": "<message>" }`。
 
-JSON 线协议解析拒绝超出有符号 64 位范围的整数（含 `I64_MIN`/`I64_MAX` 边界）；非有限浮点值（`NaN` / `±Infinity`）按 RFC 8259 / `JSON.stringify` 规范序列化为 `null`，而非输出非法 JSON token。JSON 容器（数组/对象）嵌套深度限制为 64 层；更深的载荷将返回 `web-api:` 错误以避免解析器栈溢出。
+JSON 线协议解析拒绝超出有符号 64 位范围的整数（含 `I64_MIN`/`I64_MAX` 边界）；非有限浮点值（`NaN` / `±Infinity`）按 RFC 8259 / `JSON.stringify` 规范序列化为 `null`，而非输出非法 JSON token。JSON 容器（数组/对象）嵌套深度限制为 64 层；更深的载荷将返回结构化 `WebApiError`（`.LimitExceeded`）以避免解析器栈溢出。所有可能失败的公开 API（`Base64DecodeBytes`、`HttpMethod.Parse`、`CredentialsMode.Parse`、`FetchRequest.DecodeJson`/`DecodeBinary`、`FetchResponse.DecodeJson`/`DecodeBinary`、`PcmBuffer.FromInt16LeBytes` 与 `MockDomHost.Apply*`）均返回 `T ! WebApiError`（`WebApiErrorKind`：`InvalidInput`、`Parse`、`LimitExceeded`、`NotFound`、`Protocol`，实现 `Eq, ToString`）。
 
 ### 4. WebAudio（`AudioGraph`、`OscillatorType`、`BiquadFilterType`、`PcmBuffer`）
 

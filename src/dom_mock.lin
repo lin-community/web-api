@@ -1,0 +1,358 @@
+//! Deterministic in-memory `MockDomHost` model and command execution.
+
+/// Key-value pair stored on a `MockDomNode`.
+pub struct DomAttrEntry {
+	pub name: String
+	pub value: String
+}
+
+/// Listener registration stored on a `MockDomNode`.
+pub struct DomListenerEntry {
+	pub event: String
+	pub listenerId: I64
+}
+
+/// Record returned when dispatching a simulated event against `MockDomHost`.
+pub struct DomEventRecord {
+	pub targetId: I64
+	pub event: String
+	pub listenerId: I64
+	pub payload: String
+}
+
+/// In-memory DOM node managed by `MockDomHost`.
+pub struct MockDomNode {
+	pub id: I64
+	pub isText: Bool
+	pub tag: String
+	pub text: String
+	pub parentId: I64
+	pub attrs: List[DomAttrEntry]
+	pub styles: List[DomAttrEntry]
+	pub props: List[DomAttrEntry]
+	pub listeners: List[DomListenerEntry]
+	pub children: List[I64]
+}
+
+fun UpsertEntry(var list: List[DomAttrEntry], name: String, value: String) {
+	var i = 0
+	for i < list.Len() {
+		if list[i].name == name {
+			list.Set(i, DomAttrEntry{ name: name; value: value })
+			return
+		}
+		i += 1
+	}
+	list.Push(DomAttrEntry{ name: name; value: value })
+}
+
+fun RemoveEntry(list: List[DomAttrEntry], name: String) -> List[DomAttrEntry] {
+	var out: List[DomAttrEntry] = []
+	var i = 0
+	for i < list.Len() {
+		if list[i].name != name {
+			out.Push(list[i])
+		}
+		i += 1
+	}
+	out
+}
+
+fun FindEntry(list: List[DomAttrEntry], name: String) -> ?String {
+	var i = 0
+	for i < list.Len() {
+		if list[i].name == name { return .Some(list[i].value) }
+		i += 1
+	}
+	.None
+}
+
+/// Deterministic in-memory DOM host that executes `DomCommand` batches for headless tests.
+pub struct MockDomHost {
+	nodes: Map[I64, ^MockDomNode]
+	idCache: Map[String, I64]
+	pub eventLog: List[DomEventRecord]
+}
+
+def MockDomHost {
+	/// Creates a new `MockDomHost` pre-populated with a `<div id="root">` node at `id = 0`.
+	pub fun New() -> MockDomHost {
+		var nodes: Map[I64, ^MockDomNode] = Map.New()
+		let root = box MockDomNode{
+			id: 0
+			isText: false
+			tag: "div"
+			text: ""
+			parentId: -1
+			attrs: [DomAttrEntry{ name: "id"; value: "root" }]
+			styles: []
+			props: []
+			listeners: []
+			children: []
+		}
+		nodes.Set(0, root)
+		var idCache: Map[String, I64] = Map.New()
+		idCache.Set("root", 0)
+		MockDomHost{ nodes: nodes; idCache: idCache; eventLog: [] }
+	}
+
+	/// Applies a single `DomCommand` to the in-memory DOM tree.
+
+	pub fun ApplyOne(var self, cmd: DomCommand) -> Unit ! WebApiError {
+		match cmd {
+			.CreateElement(id, tag) => {
+				let node = box MockDomNode{
+					id: id
+					isText: false
+					tag: tag
+					text: ""
+					parentId: -1
+					attrs: []
+					styles: []
+					props: []
+					listeners: []
+					children: []
+				}
+				self.nodes.Set(id, node)
+				.Ok(.())
+			}
+			.CreateText(id, text) => {
+				let node = box MockDomNode{
+					id: id
+					isText: true
+					tag: "#text"
+					text: text
+					parentId: -1
+					attrs: []
+					styles: []
+					props: []
+					listeners: []
+					children: []
+				}
+				self.nodes.Set(id, node)
+				.Ok(.())
+			}
+			.SetAttr(id, name, value) => {
+				match self.nodes.Get(id) {
+					.None => .Err(WebApiError.New(.NotFound, "web-api: SetAttr on unknown element"))
+					.Some(node) => {
+						if name == "id" {
+							match FindEntry(node.attrs, "id") {
+								.Some(oldId) => {
+									if self.idCache.Get(oldId) == .Some(id) {
+										_ = self.idCache.Delete(oldId)
+									}
+								}
+								.None => {}
+							}
+							if value.Len() > 0 {
+								self.idCache.Set(value, id)
+							}
+						}
+						UpsertEntry(var node.attrs, name, value)
+						.Ok(.())
+					}
+				}
+			}
+			.RemoveAttr(id, name) => {
+				match self.nodes.Get(id) {
+					.None => .Err(WebApiError.New(.NotFound, "web-api: RemoveAttr on unknown element"))
+					.Some(node) => {
+						if name == "id" {
+							match FindEntry(node.attrs, "id") {
+								.Some(oldId) => {
+									if self.idCache.Get(oldId) == .Some(id) {
+										_ = self.idCache.Delete(oldId)
+									}
+								}
+								.None => {}
+							}
+						}
+						node.attrs = RemoveEntry(node.attrs, name)
+						.Ok(.())
+					}
+				}
+			}
+			.SetStyle(id, prop, value) => {
+				match self.nodes.Get(id) {
+					.None => .Err(WebApiError.New(.NotFound, "web-api: SetStyle on unknown element"))
+					.Some(node) => {
+						UpsertEntry(var node.styles, prop, value)
+						.Ok(.())
+					}
+				}
+			}
+			.SetText(id, text) => {
+				match self.nodes.Get(id) {
+					.None => .Err(WebApiError.New(.NotFound, "web-api: SetText on unknown element"))
+					.Some(node) => {
+						node.text = text
+						if !node.isText {
+							node.children.Clear()
+						}
+						.Ok(.())
+					}
+				}
+			}
+			.AppendChild(parentId, childId) => {
+				let parent = match self.nodes.Get(parentId) {
+					.None => return .Err(WebApiError.New(.NotFound, "web-api: AppendChild unknown parent"))
+					.Some(p) => p
+				}
+				let child = match self.nodes.Get(childId) {
+					.None => return .Err(WebApiError.New(.NotFound, "web-api: AppendChild unknown child"))
+					.Some(c) => c
+				}
+				if child.parentId >= 0 {
+					self.DetachFromParent(child.parentId, childId)
+				}
+				child.parentId = parentId
+				parent.children.Push(childId)
+				.Ok(.())
+			}
+			.RemoveChild(parentId, childId) => {
+				let parent = match self.nodes.Get(parentId) {
+					.None => return .Err(WebApiError.New(.NotFound, "web-api: RemoveChild unknown parent"))
+					.Some(p) => p
+				}
+				var next: List[I64] = []
+				var found = false
+				var i = 0
+				for i < parent.children.Len() {
+					if parent.children[i] == childId {
+						found = true
+					} else {
+						next.Push(parent.children[i])
+					}
+					i += 1
+				}
+				if !found {
+					return .Err(WebApiError.New(.NotFound, "web-api: RemoveChild child not found in parent"))
+				}
+				parent.children = next
+				match self.nodes.Get(childId) {
+					.Some(c) => {
+						c.parentId = -1
+					}
+					.None => {}
+				}
+				.Ok(.())
+			}
+			.ReplaceChild(parentId, oldChildId, newChildId) => {
+				let parent = match self.nodes.Get(parentId) {
+					.None => return .Err(WebApiError.New(.NotFound, "web-api: ReplaceChild unknown parent"))
+					.Some(p) => p
+				}
+				let newChild = match self.nodes.Get(newChildId) {
+					.None => return .Err(WebApiError.New(.NotFound, "web-api: ReplaceChild unknown newChild"))
+					.Some(c) => c
+				}
+				if newChild.parentId >= 0 {
+					self.DetachFromParent(newChild.parentId, newChildId)
+				}
+				var replaced = false
+				var i = 0
+				for i < parent.children.Len() {
+					if parent.children[i] == oldChildId {
+						parent.children.Set(i, newChildId)
+						replaced = true
+						break
+					}
+					i += 1
+				}
+				if !replaced {
+					return .Err(WebApiError.New(.NotFound, "web-api: ReplaceChild oldChild not found in parent"))
+				}
+				match self.nodes.Get(oldChildId) {
+					.Some(oldC) => {
+						oldC.parentId = -1
+					}
+					.None => {}
+				}
+				newChild.parentId = parentId
+				.Ok(.())
+			}
+			.AddEventListener(id, event, listenerId) => {
+				match self.nodes.Get(id) {
+					.None => .Err(WebApiError.New(.NotFound, "web-api: AddEventListener on unknown element"))
+					.Some(node) => {
+						var i = 0
+						for i < node.listeners.Len() {
+							if node.listeners[i].event == event && node.listeners[i].listenerId == listenerId {
+								return .Ok(.())
+							}
+							i += 1
+						}
+						node.listeners.Push(DomListenerEntry{ event: event; listenerId: listenerId })
+						.Ok(.())
+					}
+				}
+			}
+			.RemoveEventListener(id, event, listenerId) => {
+				match self.nodes.Get(id) {
+					.None => .Err(WebApiError.New(.NotFound, "web-api: RemoveEventListener on unknown element"))
+					.Some(node) => {
+						var next: List[DomListenerEntry] = []
+						var i = 0
+						for i < node.listeners.Len() {
+							let entry = node.listeners[i]
+							if !(entry.event == event && entry.listenerId == listenerId) {
+								next.Push(entry)
+							}
+							i += 1
+						}
+						node.listeners = next
+						.Ok(.())
+					}
+				}
+			}
+			.SetProperty(id, prop, value) => {
+				match self.nodes.Get(id) {
+					.None => .Err(WebApiError.New(.NotFound, "web-api: SetProperty on unknown element"))
+					.Some(node) => {
+						UpsertEntry(var node.props, prop, value)
+						.Ok(.())
+					}
+				}
+			}
+		}
+	}
+
+	fun DetachFromParent(var self, parentId: I64, childId: I64) {
+		match self.nodes.Get(parentId) {
+			.Some(p) => {
+				var next: List[I64] = []
+				var i = 0
+				for i < p.children.Len() {
+					if p.children[i] != childId {
+						next.Push(p.children[i])
+					}
+					i += 1
+				}
+				p.children = next
+			}
+			.None => {}
+		}
+	}
+
+	/// Applies a batch of `DomCommand` values in order.
+
+	pub fun Apply(var self, cmds: List[DomCommand]) -> Unit ! WebApiError {
+		var i = 0
+		for i < cmds.Len() {
+			match self.ApplyOne(cmds[i]) {
+				.Ok(_) => {}
+				.Err(e) => return .Err(e)
+			}
+			i += 1
+		}
+		.Ok(.())
+	}
+
+	/// Drains and applies all queued commands from `doc`.
+
+	pub fun ApplyDocument(var self, var doc: DomDocument) -> Unit ! WebApiError {
+		let cmds = doc.TakeCommands()
+		self.Apply(cmds)
+	}
+}

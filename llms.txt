@@ -50,7 +50,7 @@ Pure-Lin WebAudio graph command protocol and PCM audio buffer helpers.
 - `pub fun PcmBuffer.PeakAmplitude(self) -> F64` — Returns the peak absolute sample amplitude in the buffer.
 - `pub fun PcmBuffer.Rms(self) -> F64` — Returns the root-mean-square (RMS) amplitude of the buffer.
 - `pub fun PcmBuffer.ToInt16LeBytes(self) -> List[U8]` — Quantizes floating-point samples into signed 16-bit little-endian PCM bytes.
-- `pub fun PcmBuffer.FromInt16LeBytes(sampleRate: I64, channels: I64, bytes: List[U8]) -> Result[PcmBuffer,String]` — Decodes signed 16-bit little-endian PCM bytes back into a `PcmBuffer`.
+- `pub fun PcmBuffer.FromInt16LeBytes(sampleRate: I64, channels: I64, bytes: List[U8]) -> Result[PcmBuffer,WebApiError]` — Decodes signed 16-bit little-endian PCM bytes back into a `PcmBuffer`.
 - `pub enum CanvasCommand { ClearRect(F64, F64, F64, F64) FillRect(F64, F64, F64, F64) StrokeRect(F64, F64, F64, F64) BeginPath ClosePath MoveTo(F64, F64) LineTo(F64, F64) Arc(F64, F64, F64, F64, F64, Bool) Fill Stroke FillText(String, F64, F64) SetFillStyle(String) SetStrokeStyle(String) SetLineWidth(F64) SetFont(String) Save Restore Translate(F64, F64) Rotate(F64) Scale(F64, F64) PutImageData(I64, I64, I64, I64, List[U8]) }` — Typed Canvas 2D drawing operation recorded by `Canvas2D`.
 - `pub fun EncodeCanvasCommandsJson(cmds: List[CanvasCommand]) -> String` — Encodes a list of `CanvasCommand` operations as a compact JSON array.
 - `pub struct Canvas2D { pub canvasId: String pub width: I64 pub height: I64 /* private fields */ }` — Immediate-mode Canvas 2D recorder emitting compact JSON or binary command streams for browsers.
@@ -115,6 +115,11 @@ Pure-Lin WebAudio graph command protocol and PCM audio buffer helpers.
 - `pub struct DomListenerEntry { pub event: String pub listenerId: I64 }` — Listener registration stored on a `MockDomNode`.
 - `pub struct DomEventRecord { pub targetId: I64 pub event: String pub listenerId: I64 pub payload: String }` — Record returned when dispatching a simulated event against `MockDomHost`.
 - `pub struct MockDomNode { pub id: I64 pub isText: Bool pub tag: String pub text: String pub parentId: I64 pub attrs: List[DomAttrEntry] pub styles: List[DomAttrEntry] pub props: List[DomAttrEntry] pub listeners: List[DomListenerEntry] pub children: List[I64] }` — In-memory DOM node managed by `MockDomHost`.
+- `pub struct MockDomHost { pub eventLog: List[DomEventRecord] /* private fields */ }` — Deterministic in-memory DOM host that executes `DomCommand` batches for headless tests.
+- `pub fun MockDomHost.New() -> MockDomHost` — Creates a new `MockDomHost` pre-populated with a `<div id="root">` node at `id = 0`.
+- `pub fun MockDomHost.ApplyOne(var self, cmd: DomCommand) -> Result[Unit,WebApiError]` — Applies a single `DomCommand` to the in-memory DOM tree.
+- `pub fun MockDomHost.Apply(var self, cmds: List[DomCommand]) -> Result[Unit,WebApiError]` — Applies a batch of `DomCommand` values in order.
+- `pub fun MockDomHost.ApplyDocument(var self, var doc: DomDocument) -> Result[Unit,WebApiError]` — Drains and applies all queued commands from `doc`.
 - `pub struct DomEventRegistry { /* private fields */ }` — Reusable callback registry mapping DOM `listenerId` handles to event handlers without per-event closure allocation.
 - `pub fun DomEventRegistry.New() -> DomEventRegistry` — Creates an empty `DomEventRegistry`.
 - `pub fun DomEventRegistry.Register(var self, listenerId: I64, handler: Func(DomEventRecord)->Unit)` — Registers or replaces the callback associated with `listenerId`.
@@ -123,11 +128,6 @@ Pure-Lin WebAudio graph command protocol and PCM audio buffer helpers.
 - `pub fun DomEventRegistry.Len(self) -> I64` — Returns the number of registered callbacks.
 - `pub fun DomEventRegistry.Clear(var self)` — Clears all registered callbacks.
 - `pub fun DomEventRegistry.Dispatch(self, rec: DomEventRecord) -> Bool` — Dispatches a single `DomEventRecord` to its registered callback, returning `true` if handled.
-- `pub struct MockDomHost { pub eventLog: List[DomEventRecord] /* private fields */ }` — Deterministic in-memory DOM host that executes `DomCommand` batches for headless tests.
-- `pub fun MockDomHost.New() -> MockDomHost` — Creates a new `MockDomHost` pre-populated with a `<div id="root">` node at `id = 0`.
-- `pub fun MockDomHost.ApplyOne(var self, cmd: DomCommand) -> Result[Unit,String]` — Applies a single `DomCommand` to the in-memory DOM tree.
-- `pub fun MockDomHost.Apply(var self, cmds: List[DomCommand]) -> Result[Unit,String]` — Applies a batch of `DomCommand` values in order.
-- `pub fun MockDomHost.ApplyDocument(var self, var doc: DomDocument) -> Result[Unit,String]` — Drains and applies all queued commands from `doc`.
 - `pub fun MockDomHost.GetNode(self, el: ElementId) -> Option[^MockDomNode]` — Looks up a node by `ElementId`.
 - `pub fun MockDomHost.GetAttr(self, el: ElementId, name: String) -> Option[String]` — Returns an attribute value on `el`, or `.None` if absent.
 - `pub fun MockDomHost.GetStyle(self, el: ElementId, prop: String) -> Option[String]` — Returns an inline style property on `el`, or `.None` if absent.
@@ -141,12 +141,19 @@ Pure-Lin WebAudio graph command protocol and PCM audio buffer helpers.
 - `pub fun MockDomHost.QuerySelectorAll(self, selector: String) -> List[ElementId]` — Finds all attached elements matching `#id`, `.class`, or `tag` selector in document order.
 - `pub fun MockDomHost.TextContent(self, el: ElementId) -> String` — Recursively collects text content under `el`.
 - `pub fun MockDomHost.ToHtml(self, el: ElementId) -> String` — Renders the subtree rooted at `el` to an HTML string for assertions and snapshots.
+- `pub enum WebApiErrorKind { InvalidInput Parse LimitExceeded NotFound Protocol }` — Error categories returned by `web-api` parsers, codecs, and mock hosts.
+- `pub fun WebApiErrorKind.Eq(self, other: WebApiErrorKind) -> Bool`
+- `pub fun WebApiErrorKind.ToString(self) -> String`
+- `pub struct WebApiError { pub kind: WebApiErrorKind pub message: String }` — Structured error value returned by fallible `web-api` operations.
+- `pub fun WebApiError.New(kind: WebApiErrorKind, message: String) -> WebApiError` — Creates a new `WebApiError` with the given `kind` and human-readable `message`.
+- `pub fun WebApiError.Eq(self, other: WebApiError) -> Bool`
+- `pub fun WebApiError.ToString(self) -> String`
 - `pub enum HttpMethod { Get Post Put Patch Delete Head Options }` — Standard HTTP request method for `FetchRequest`.
 - `pub fun HttpMethod.ToString(self) -> String` — Returns the uppercase HTTP method token (e.g. `"GET"`, `"POST"`).
-- `pub fun HttpMethod.Parse(s: String) -> Result[HttpMethod,String]` — Parses an HTTP method string (case-insensitive).
+- `pub fun HttpMethod.Parse(s: String) -> Result[HttpMethod,WebApiError]` — Parses an HTTP method string (case-insensitive).
 - `pub enum CredentialsMode { Omit SameOrigin Include }` — Fetch API credentials mode (`omit`, `same-origin`, `include`).
 - `pub fun CredentialsMode.ToString(self) -> String` — Returns the Fetch specification string for this credentials mode.
-- `pub fun CredentialsMode.Parse(s: String) -> Result[CredentialsMode,String]` — Parses a Fetch credentials mode string.
+- `pub fun CredentialsMode.Parse(s: String) -> Result[CredentialsMode,WebApiError]` — Parses a Fetch credentials mode string.
 - `pub struct HttpHeader { pub name: String pub value: String }` — An HTTP header name-value pair.
 - `pub struct FetchRequest { pub url: String pub method: HttpMethod pub headers: List[HttpHeader] pub body: List[U8] pub credentials: CredentialsMode pub timeoutMs: I64 }` — Serializable HTTP request passed across the JS `fetch()` host bridge.
 - `pub fun FetchRequest.New(method: HttpMethod, url: String) -> FetchRequest` — Creates a `FetchRequest` with default `same-origin` credentials and `30000` ms timeout.
@@ -160,18 +167,18 @@ Pure-Lin WebAudio graph command protocol and PCM audio buffer helpers.
 - `pub fun FetchRequest.WithTimeoutMs(self, timeoutMs: I64) -> FetchRequest` — Sets the request timeout in milliseconds (`0` disables timeout).
 - `pub fun FetchRequest.Header(self, name: String) -> Option[String]` — Looks up a header value by case-insensitive name.
 - `pub fun FetchRequest.EncodeJson(self) -> String` — Serializes this request into JSON for the JS `fetch()` bridge.
-- `pub fun FetchRequest.DecodeJson(raw: String) -> Result[FetchRequest,String]` — Decodes a `FetchRequest` from JSON produced by `EncodeJson()` or the JS bridge.
+- `pub fun FetchRequest.DecodeJson(raw: String) -> Result[FetchRequest,WebApiError]` — Decodes a `FetchRequest` from JSON produced by `EncodeJson()` or the JS bridge.
 - `pub fun FetchRequest.EncodeBinary(self) -> List[U8]` — Encodes this `FetchRequest` into a compact binary frame (`magic="LFRQ"`, version=1).
-- `pub fun FetchRequest.DecodeBinary(data: List[U8]) -> Result[FetchRequest,String]` — Decodes a `FetchRequest` from binary bytes produced by `EncodeBinary()`.
+- `pub fun FetchRequest.DecodeBinary(data: List[U8]) -> Result[FetchRequest,WebApiError]` — Decodes a `FetchRequest` from binary bytes produced by `EncodeBinary()`.
 - `pub struct FetchResponse { pub status: I64 pub statusText: String pub ok: Bool pub headers: List[HttpHeader] pub body: List[U8] pub error: String }` — Serializable HTTP response returned from the JS `fetch()` host bridge.
 - `pub fun FetchResponse.New(status: I64, statusText: String, headers: List[HttpHeader], body: List[U8]) -> FetchResponse` — Constructs a `FetchResponse`, automatically setting `ok = (status >= 200 && status < 300)`.
 - `pub fun FetchResponse.Text(self) -> String` — Returns the response body decoded as a UTF-8 string.
 - `pub fun FetchResponse.Bytes(self) -> List[U8]` — Returns a copy of the raw response body bytes.
 - `pub fun FetchResponse.Header(self, name: String) -> Option[String]` — Looks up a response header value using case-insensitive header name matching.
 - `pub fun FetchResponse.EncodeJson(self) -> String` — Encodes this `FetchResponse` as a JSON wire payload.
-- `pub fun FetchResponse.DecodeJson(raw: String) -> Result[FetchResponse,String]` — Decodes a `FetchResponse` from JSON returned by `js/lin_web_api.mjs`.
+- `pub fun FetchResponse.DecodeJson(raw: String) -> Result[FetchResponse,WebApiError]` — Decodes a `FetchResponse` from JSON returned by `js/lin_web_api.mjs`.
 - `pub fun FetchResponse.EncodeBinary(self) -> List[U8]` — Encodes this `FetchResponse` into a compact binary frame (`magic="LFRS"`, version=1).
-- `pub fun FetchResponse.DecodeBinary(data: List[U8]) -> Result[FetchResponse,String]` — Decodes a `FetchResponse` from binary bytes produced by `EncodeBinary()`.
+- `pub fun FetchResponse.DecodeBinary(data: List[U8]) -> Result[FetchResponse,WebApiError]` — Decodes a `FetchResponse` from binary bytes produced by `EncodeBinary()`.
 - `pub enum StorageArea { Local Session }` — Browser storage area (`localStorage` or `sessionStorage`).
 - `pub fun StorageArea.ToString(self) -> String` — Returns `"local"` or `"session"`.
 - `pub enum StorageCommand { SetItem(StorageArea, String, String) RemoveItem(StorageArea, String) Clear(StorageArea) }` — Command mutating browser `localStorage` or `sessionStorage`.
@@ -203,5 +210,5 @@ Pure-Lin WebAudio graph command protocol and PCM audio buffer helpers.
 - `pub fun StringToBytes(s: String) -> List[U8]`
 - `pub fun BytesToString(bytes: List[U8]) -> String`
 - `pub fun Base64EncodeBytes(data: List[U8]) -> String`
-- `pub fun Base64DecodeBytes(s: String) -> Result[List[U8],String]`
+- `pub fun Base64DecodeBytes(s: String) -> Result[List[U8],WebApiError]`
 

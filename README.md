@@ -14,7 +14,7 @@ Add `web-api` to your `lin.toml`:
 
 ```toml
 [dependencies]
-web-api = "0.1.3"
+web-api = "0.2.0"
 ```
 
 ## Modules & Features
@@ -75,8 +75,7 @@ let reqBin = req.EncodeBinary()  // or binary frame for WASM linear memory
 JSON wire parsing rejects integers outside the signed 64-bit range (including `I64_MIN`/`I64_MAX`
 boundaries), and non-finite floating-point values (`NaN` / `±Infinity`) serialize as `null` per
 RFC 8259 / `JSON.stringify` instead of emitting invalid JSON tokens. JSON container nesting
-(arrays/objects) is limited to 64 levels; deeper payloads return a `web-api:` error instead of
-overflowing the parser stack.
+(arrays/objects) is limited to 64 levels; deeper payloads return a structured `WebApiError` (`.LimitExceeded`) instead of overflowing the parser stack. All fallible public APIs (`Base64DecodeBytes`, `HttpMethod.Parse`, `CredentialsMode.Parse`, `FetchRequest.DecodeJson`/`DecodeBinary`, `FetchResponse.DecodeJson`/`DecodeBinary`, `PcmBuffer.FromInt16LeBytes`, and `MockDomHost.Apply*`) return `T ! WebApiError` (`WebApiErrorKind`: `InvalidInput`, `Parse`, `LimitExceeded`, `NotFound`, `Protocol`; implements `Eq, ToString`).
 
 ### 4. WebAudio (`AudioGraph`, `OscillatorType`, `BiquadFilterType`, `PcmBuffer`)
 

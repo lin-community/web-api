@@ -51,7 +51,7 @@ fun TestDomDocumentAndMockHostLifecycle(t: ^testing.Test) {
 	var host = MockDomHost.New()
 	match host.ApplyDocument(var doc) {
 		.Ok(_) => {}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	t.Equal(doc.CommandCount(), 0)
 
@@ -81,7 +81,7 @@ fun TestDomDocumentAndMockHostLifecycle(t: ^testing.Test) {
 	doc.RemoveEventListener(card, "click", cardClickId)
 	match host.ApplyDocument(var doc) {
 		.Ok(_) => {}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	t.Equal(host.Children(card).Len(), 2)
 	t.Equal(host.TextContent(card), "Hello, Lin Web!Replaced")
@@ -147,7 +147,7 @@ fun TestFetchRequestAndResponseRoundTrips(t: ^testing.Test) {
 	let reqDecoded = match FetchRequest.DecodeJson(reqJson) {
 		.Ok(r) => r
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			FetchRequest.Get("")
 		}
 	}
@@ -165,7 +165,7 @@ fun TestFetchRequestAndResponseRoundTrips(t: ^testing.Test) {
 	let decBinReq = match FetchRequest.DecodeBinary(encodedReq) {
 		.Ok(r) => r
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			FetchRequest.Get("")
 		}
 	}
@@ -188,7 +188,7 @@ fun TestFetchRequestAndResponseRoundTrips(t: ^testing.Test) {
 	let respFromJson = match FetchResponse.DecodeJson(respJson) {
 		.Ok(r) => r
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			FetchResponse.New(0, "", [], [])
 		}
 	}
@@ -202,7 +202,7 @@ fun TestFetchRequestAndResponseRoundTrips(t: ^testing.Test) {
 	let respFromBin = match FetchResponse.DecodeBinary(respBin) {
 		.Ok(r) => r
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			FetchResponse.New(0, "", [], [])
 		}
 	}
@@ -217,7 +217,7 @@ fun TestFetchRequestAndResponseRoundTrips(t: ^testing.Test) {
 	let netErr = match FetchResponse.DecodeJson("{\"status\":0,\"statusText\":\"\",\"ok\":false,\"headers\":[],\"bodyBase64\":\"\",\"error\":\"Failed to fetch\"}") {
 		.Ok(r) => r
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			FetchResponse.New(0, "", [], [])
 		}
 	}
@@ -227,7 +227,7 @@ fun TestFetchRequestAndResponseRoundTrips(t: ^testing.Test) {
 	let netErrRound = match FetchResponse.DecodeJson(netErr.EncodeJson()) {
 		.Ok(r) => r
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			FetchResponse.New(0, "", [], [])
 		}
 	}
@@ -235,7 +235,7 @@ fun TestFetchRequestAndResponseRoundTrips(t: ^testing.Test) {
 	let netErrBin = match FetchResponse.DecodeBinary(netErr.EncodeBinary()) {
 		.Ok(r) => r
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			FetchResponse.New(0, "", [], [])
 		}
 	}
@@ -290,7 +290,7 @@ fun TestWebAudioGraphAndPcmSynthesis(t: ^testing.Test) {
 	let decoded = match PcmBuffer.FromInt16LeBytes(44100, 1, pcmBytes) {
 		.Ok(b) => b
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			PcmBuffer.New(44100, 1, 0)
 		}
 	}
@@ -342,7 +342,7 @@ fun TestWireJsonSurrogatePairsAndUnicodeEscapes(t: ^testing.Test) {
 	let emojiNode = match ParseWireJson(emojiJson) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			WireJson.Null
 		}
 	}
@@ -364,7 +364,7 @@ fun TestWireJsonSurrogatePairsAndUnicodeEscapes(t: ^testing.Test) {
 	let bmpNode = match ParseWireJson("\"\\u0041\\u00E9\\u4E2D\"") {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			WireJson.Null
 		}
 	}
@@ -374,7 +374,7 @@ fun TestWireJsonSurrogatePairsAndUnicodeEscapes(t: ^testing.Test) {
 	let unpairedNode = match ParseWireJson("\"\\uD83D\\u0041\"") {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			WireJson.Null
 		}
 	}
@@ -392,7 +392,7 @@ fun TestWireJsonSurrogatePairsAndUnicodeEscapes(t: ^testing.Test) {
 	let resp = match FetchResponse.DecodeJson("{\"status\":200,\"statusText\":\"OK \\uD83D\\uDE00\",\"ok\":true,\"headers\":[],\"bodyBase64\":\"\"}") {
 		.Ok(r) => r
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			FetchResponse.New(0, "", [], [])
 		}
 	}
@@ -405,7 +405,7 @@ fun TestWireJsonFastExponents(t: ^testing.Test) {
 	let pos = match ParseWireJson("1.5e3") {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			WireJson.Null
 		}
 	}
@@ -417,7 +417,7 @@ fun TestWireJsonFastExponents(t: ^testing.Test) {
 	let neg = match ParseWireJson("-2.5E-2") {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			WireJson.Null
 		}
 	}
@@ -431,7 +431,7 @@ fun TestWireJsonFastExponents(t: ^testing.Test) {
 	let hugePos = match ParseWireJson("1e1000000000") {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			WireJson.Null
 		}
 	}
@@ -443,7 +443,7 @@ fun TestWireJsonFastExponents(t: ^testing.Test) {
 	let hugeNeg = match ParseWireJson("1e-1000000000") {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			WireJson.Null
 		}
 	}
@@ -478,7 +478,7 @@ fun TestDomQueryCacheAndEventRegistry(t: ^testing.Test) {
 	var host = MockDomHost.New()
 	match host.ApplyDocument(var doc) {
 		.Ok(_) => {}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// Cached #id queries and class/tag queries
@@ -510,7 +510,7 @@ fun TestDomQueryCacheAndEventRegistry(t: ^testing.Test) {
 	doc.SetAttr(btn, "id", "submit-renamed")
 	match host.ApplyDocument(var doc) {
 		.Ok(_) => {}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	t.Assert(host.GetElementById("submit-btn") == .None)
 	t.Assert(host.GetElementById("submit-renamed") == .Some(btn))
@@ -518,7 +518,7 @@ fun TestDomQueryCacheAndEventRegistry(t: ^testing.Test) {
 	doc.RemoveChild(panel, btn)
 	match host.ApplyDocument(var doc) {
 		.Ok(_) => {}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	t.Assert(host.GetElementById("submit-renamed") == .None)
 }
@@ -585,7 +585,7 @@ fun TestFetchResponseBinaryLegacyAndTruncatedError(t: ^testing.Test) {
 	let decoded = match FetchResponse.DecodeBinary(legacy) {
 		.Ok(r) => r
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			FetchResponse.New(0, "", [], [])
 		}
 	}
@@ -658,7 +658,7 @@ fun TestWireJsonIntegerOverflowBounds(t: ^testing.Test) {
 	let maxNode = match ParseWireJson("9223372036854775807") {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			WireJson.Null
 		}
 	}
@@ -670,7 +670,7 @@ fun TestWireJsonIntegerOverflowBounds(t: ^testing.Test) {
 	let minNode = match ParseWireJson("-9223372036854775808") {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			WireJson.Null
 		}
 	}
@@ -701,7 +701,7 @@ fun TestWireJsonIntegerOverflowBounds(t: ^testing.Test) {
 	let nearMax = match ParseWireJson("9223372036854775806") {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			WireJson.Null
 		}
 	}
@@ -712,7 +712,7 @@ fun TestWireJsonIntegerOverflowBounds(t: ^testing.Test) {
 	let nearMin = match ParseWireJson("-9223372036854775807") {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			WireJson.Null
 		}
 	}
@@ -725,7 +725,7 @@ fun TestWireJsonIntegerOverflowBounds(t: ^testing.Test) {
 	let bigFloat = match ParseWireJson("18446744073709551616.5") {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			WireJson.Null
 		}
 	}
@@ -740,7 +740,7 @@ fun TestWireJsonNestingDepthLimit(t: ^testing.Test) {
 	// Valid JSON with ordinary nesting still parses.
 	match ParseWireJson("{\"a\":[1,{\"b\":[true,null,\"ok\"]}]}") {
 		.Ok(_) => {}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// 64 nested arrays are accepted (limit is inclusive).
@@ -758,7 +758,7 @@ fun TestWireJsonNestingDepthLimit(t: ^testing.Test) {
 	}
 	match ParseWireJson(okArrays.Build()) {
 		.Ok(_) => {}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// 65 nested arrays are rejected cleanly with the depth error.
@@ -776,7 +776,10 @@ fun TestWireJsonNestingDepthLimit(t: ^testing.Test) {
 	}
 	match ParseWireJson(tooDeepArrays.Build()) {
 		.Ok(_) => t.Fail("expected nesting depth error for 65 nested arrays")
-		.Err(e) => t.Equal(e, "web-api: JSON nesting depth exceeds 64")
+		.Err(e) => {
+			t.Assert(e.kind == .LimitExceeded)
+			t.Equal(e.message, "web-api: JSON nesting depth exceeds 64")
+		}
 	}
 
 	// 200 nested arrays must return an error instead of overflowing.
@@ -793,7 +796,10 @@ fun TestWireJsonNestingDepthLimit(t: ^testing.Test) {
 	}
 	match ParseWireJson(deepArrays.Build()) {
 		.Ok(_) => t.Fail("expected nesting depth error for 200 nested arrays")
-		.Err(e) => t.Equal(e, "web-api: JSON nesting depth exceeds 64")
+		.Err(e) => {
+			t.Assert(e.kind == .LimitExceeded)
+			t.Equal(e.message, "web-api: JSON nesting depth exceeds 64")
+		}
 	}
 
 	// 64 nested objects are accepted; 100 nested objects are rejected cleanly.
@@ -811,7 +817,7 @@ fun TestWireJsonNestingDepthLimit(t: ^testing.Test) {
 	}
 	match ParseWireJson(okObjects.Build()) {
 		.Ok(_) => {}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	let deepObjects = StringBuilder.New()
@@ -828,7 +834,10 @@ fun TestWireJsonNestingDepthLimit(t: ^testing.Test) {
 	}
 	match ParseWireJson(deepObjects.Build()) {
 		.Ok(_) => t.Fail("expected nesting depth error for 100 nested objects")
-		.Err(e) => t.Equal(e, "web-api: JSON nesting depth exceeds 64")
+		.Err(e) => {
+			t.Assert(e.kind == .LimitExceeded)
+			t.Equal(e.message, "web-api: JSON nesting depth exceeds 64")
+		}
 	}
 }
 
@@ -847,7 +856,7 @@ fun TestWireJsonNonFiniteSerializesAsNull(t: ^testing.Test) {
 	// Result must be valid JSON parseable by the wire parser
 	match ParseWireJson(json) {
 		.Ok(_) => {}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 }
 
@@ -902,15 +911,24 @@ fun TestBase64EncodingAndDecodingParity(t: ^testing.Test) {
 	// Invalid characters anywhere (including after padding) keep the web-api error prefix
 	match Base64DecodeBytes("!!!invalid!!!") {
 		.Ok(_) => t.Fail("expected invalid base64 error")
-		.Err(e) => t.Equal(e, "web-api: invalid base64 character")
+		.Err(e) => {
+			t.Assert(e.kind == .InvalidInput)
+			t.Equal(e.message, "web-api: invalid base64 character")
+		}
 	}
 	match Base64DecodeBytes("Zg==!") {
 		.Ok(_) => t.Fail("expected error for invalid trailing character after padding")
-		.Err(e) => t.Equal(e, "web-api: invalid base64 character")
+		.Err(e) => {
+			t.Assert(e.kind == .InvalidInput)
+			t.Equal(e.message, "web-api: invalid base64 character")
+		}
 	}
 	match Base64DecodeBytes("@@@") {
 		.Ok(_) => t.Fail("expected invalid base64 error")
-		.Err(e) => t.Equal(e, "web-api: invalid base64 character")
+		.Err(e) => {
+			t.Assert(e.kind == .InvalidInput)
+			t.Equal(e.message, "web-api: invalid base64 character")
+		}
 	}
 }
 
@@ -928,7 +946,7 @@ fun TestFetchResponseLegacyLiteralDefaultField(t: ^testing.Test) {
 	let round = match FetchResponse.DecodeJson(legacy.EncodeJson()) {
 		.Ok(r) => r
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			FetchResponse.New(0, "", [], [])
 		}
 	}
@@ -950,7 +968,7 @@ fun TestStrictParseAndEmptyInputBoundaries(t: ^testing.Test) {
 	let plain = match ParseWireJson("\"plain\"") {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			WireJson.Null
 		}
 	}
@@ -958,7 +976,7 @@ fun TestStrictParseAndEmptyInputBoundaries(t: ^testing.Test) {
 	let escaped = match ParseWireJson("\"a\\nb\"") {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			WireJson.Null
 		}
 	}
@@ -994,7 +1012,7 @@ fun TestStrictParseAndEmptyInputBoundaries(t: ^testing.Test) {
 	let decodedEmpty = match FetchResponse.DecodeBinary(emptyResp.EncodeBinary()) {
 		.Ok(r) => r
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			FetchResponse.New(0, "", [], [])
 		}
 	}
@@ -1008,8 +1026,43 @@ fun DecodeBase64OrFail(t: ^testing.Test, s: String) -> List[U8] {
 	match Base64DecodeBytes(s) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			[]
 		}
+	}
+}
+
+@Test
+fun TestWebApiErrorStructuredKinds(t: ^testing.Test) {
+	let e1 = WebApiError.New(.InvalidInput, "bad input")
+	let e2 = WebApiError.New(.InvalidInput, "bad input")
+	let e3 = WebApiError.New(.Parse, "bad input")
+	t.Assert(e1 == e2)
+	t.Assert(!(e1 == e3))
+	t.Equal(e1.ToString(), "invalid_input: bad input")
+	t.Equal(WebApiErrorKind.NotFound.ToString(), "not_found")
+	t.Equal(WebApiErrorKind.LimitExceeded.ToString(), "limit_exceeded")
+	t.Equal(WebApiErrorKind.Protocol.ToString(), "protocol")
+
+	var host = MockDomHost.New()
+	match host.ApplyOne(.SetAttr(999, "id", "x")) {
+		.Ok(_) => t.Fail("expected NotFound error")
+		.Err(e) => t.Assert(e.kind == .NotFound)
+	}
+	match FetchRequest.DecodeBinary([b'B', b'A', b'D', b'!', 1]) {
+		.Ok(_) => t.Fail("expected Protocol error")
+		.Err(e) => t.Assert(e.kind == .Protocol)
+	}
+	match PcmBuffer.FromInt16LeBytes(44100, 1, [0]) {
+		.Ok(_) => t.Fail("expected InvalidInput error")
+		.Err(e) => t.Assert(e.kind == .InvalidInput)
+	}
+	match HttpMethod.Parse("INVALID") {
+		.Ok(_) => t.Fail("expected InvalidInput error")
+		.Err(e) => t.Assert(e.kind == .InvalidInput)
+	}
+	match FetchRequest.DecodeJson("{}") {
+		.Ok(_) => t.Fail("expected Parse error")
+		.Err(e) => t.Assert(e.kind == .Parse)
 	}
 }
