@@ -1,3 +1,5 @@
+> [!WARNING] **Deprecated** — This package has been retired and is no longer maintained. Please migrate to the **`web`** package in `lin-community` instead.
+
 # web-api
 
 Pure-Lin browser Web APIs command protocol and JavaScript / WebAssembly host bridge covering **DOM**, **Canvas 2D**, **Fetch**, **WebAudio**, **Web Storage**, and **Timers / `requestAnimationFrame`**.
